@@ -8,7 +8,9 @@
     "activeTab",
     "scripting",
     "sidePanel",
-    "tabs"
+    "storage",
+    "tabs",
+    "webNavigation"
   ],
   "host_permissions": [
     "<all_urls>"
