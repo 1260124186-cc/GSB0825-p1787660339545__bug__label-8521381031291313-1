@@ -2,6 +2,9 @@
 // Background Service Worker - 后台服务
 // ============================================
 
+import { aggregateFrameOutcomes, type FrameOutcome } from './frame-aggregate'
+import { isRestrictedUrl, truncateUrl } from './url-filter'
+
 // 扩展安装时初始化
 chrome.runtime.onInstalled.addListener((details) => {
   console.log('[Input Highlighter] 扩展已安装', details.reason)
@@ -37,6 +40,98 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, _tab) => {
   }
 })
 
+interface ForwardResult {
+  success: boolean
+  response?: unknown
+  error?: string
+}
+
+/**
+ * 向单个 frame 下发消息。
+ * about:blank / about:srcdoc 继承父页面源，正常下发；
+ * 受限/无权限/已导航的 frame 返回失败原因，由聚合层统一收集。
+ */
+async function sendToFrame(tabId: number, frameId: number, url: string, message: unknown): Promise<FrameOutcome> {
+  if (isRestrictedUrl(url)) {
+    return { frameId, url: truncateUrl(url), ok: false, reason: '受限页面（浏览器内置页或 data: URL），无法注入脚本' }
+  }
+
+  // 第一次尝试：content script 已由 manifest 正常注入
+  try {
+    const response = await chrome.tabs.sendMessage(tabId, message, { frameId })
+    return { frameId, url, ok: true, response }
+  } catch {
+    // 连接失败，进入补注入流程
+  }
+
+  // 动态补注入（content.js 内有防重复注入保护）
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId, frameIds: [frameId] },
+      files: ['scripts/content.js']
+    })
+    const response = await chrome.tabs.sendMessage(tabId, message, { frameId })
+    return { frameId, url, ok: true, response }
+  } catch (error) {
+    const errorMessage = error instanceof Error ? error.message : ''
+    console.warn(`[Input Highlighter] frame ${frameId} (${truncateUrl(url, 60)}) 下发失败:`, errorMessage)
+
+    let reason = 'frame 无法访问，已跳过'
+    if (/cannot access|permission|not allowed|cannot be scripted|opaque origin/i.test(errorMessage)) {
+      reason = '扩展没有访问该 iframe 的权限（跨域受限），已跳过'
+    } else if (/no frame with id|frame was removed|frame.*detached/i.test(errorMessage)) {
+      reason = 'iframe 已关闭或正在导航，已跳过'
+    }
+    return { frameId, url: truncateUrl(url), ok: false, reason }
+  }
+}
+
+/**
+ * 枚举标签页内全部 frame，逐 frame 下发消息并聚合结果。
+ * 覆盖同源/跨域 iframe；无法访问的 frame 跳过并在响应中给出明确提示。
+ */
+async function forwardToContentScript(tabId: number, contentMessage: unknown): Promise<ForwardResult> {
+  // 校验标签页与顶层页面是否可用
+  let tab: chrome.tabs.Tab
+  try {
+    tab = await chrome.tabs.get(tabId)
+  } catch {
+    return { success: false, error: '目标标签页不存在或已关闭' }
+  }
+  if (tab.url && isRestrictedUrl(tab.url)) {
+    return { success: false, error: '当前页面是浏览器内置页面，无法使用高亮功能' }
+  }
+
+  // 枚举所有 frame（需要 webNavigation 权限）；失败时退化为只处理顶层 frame
+  let frames: Array<{ frameId: number; url: string }> = []
+  try {
+    if (chrome.webNavigation?.getAllFrames) {
+      const allFrames = await chrome.webNavigation.getAllFrames({ tabId })
+      frames = (allFrames || []).map(f => ({ frameId: f.frameId, url: f.url || '' }))
+    }
+  } catch (error) {
+    console.warn('[Input Highlighter] 枚举 frame 失败，仅处理顶层 frame:', error)
+  }
+  if (frames.length === 0) {
+    frames = [{ frameId: 0, url: tab.url || '' }]
+  }
+
+  // 逐 frame 并行下发
+  const outcomes = await Promise.all(
+    frames.map(f => sendToFrame(tabId, f.frameId, f.url, contentMessage))
+  )
+
+  const aggregated = aggregateFrameOutcomes(outcomes)
+  if (aggregated.skippedFrames?.length) {
+    console.warn('[Input Highlighter] 已跳过的 frame:', aggregated.skippedFrames)
+  }
+
+  if (!aggregated.success) {
+    return { success: false, error: aggregated.error || '所有 frame 均无法访问' }
+  }
+  return { success: true, response: aggregated }
+}
+
 // 监听来自content script或sidebar的消息
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   console.log('[Input Highlighter] Background收到消息:', message, '来自:', sender)
@@ -60,25 +155,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   // 处理转发消息到content script的请求
   if (message.action === 'sendToContentScript' && message.tabId) {
-    chrome.tabs.sendMessage(message.tabId, message.contentMessage)
-      .then((response) => {
-        sendResponse({ success: true, response })
-      })
-      .catch((error) => {
-        console.error('[Input Highlighter] 发送消息到content script失败:', error)
-        // 检查是否是content script未注入的错误
-        if (error.message && error.message.includes('Could not establish connection')) {
-          sendResponse({
-            success: false,
-            error: '内容脚本未加载，请刷新页面后重试'
-          })
-        } else {
-          sendResponse({
-            success: false,
-            error: error.message || '发送消息失败'
-          })
-        }
-      })
+    forwardToContentScript(message.tabId, message.contentMessage)
+      .then(sendResponse)
     return true // 保持消息通道开放以支持异步响应
   }
 
