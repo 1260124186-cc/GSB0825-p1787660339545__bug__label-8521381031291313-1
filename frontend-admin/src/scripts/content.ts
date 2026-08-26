@@ -1,242 +1,147 @@
 // ============================================
 // Content Script - 输入框高亮脚本
+// 每个 frame（含同源/跨域 iframe）独立运行。
+// background 通过 frameId 定向下发消息，各 frame
+// 执行本 frame 内的高亮/清除/查询并独立响应，
+// 由 background 汇总结果。
 // ============================================
 
-// 类型定义
-interface HighlightMessage {
-  action: 'highlight' | 'clear' | 'getStatus'
-  tabId?: number
-}
+import {
+  highlightAllInputs,
+  clearAllHighlights,
+  getHighlightStatus,
+  collectShadowRoots
+} from './highlighter-core'
+import type { HighlightMessage, HighlightResponse } from '../types'
 
-interface HighlightResponse {
-  success: boolean
-  count?: number
-  error?: string
-  isHighlighted?: boolean
-  elements?: InputElementInfo[]
-}
-
-interface InputElementInfo {
-  tagName: string
-  type?: string
-  id?: string
-  name?: string
-  placeholder?: string
-}
-
-// 高亮样式配置
-const HIGHLIGHT_STYLES = {
-  border: '2px solid red',
-  boxShadow: '0 0 8px rgba(255, 0, 0, 0.4)',
-  transition: 'all 0.3s ease'
-} as const
-
-// 用于标记已高亮元素的属性
-const HIGHLIGHT_ATTR = 'data-input-highlighter'
-const HIGHLIGHT_CLASS = 'input-highlighter-marked'
-
-// 存储原始样式，便于恢复
-const originalStyles = new WeakMap<HTMLElement, {
-  border: string
-  boxShadow: string
-  transition: string
-}>()
-
-// 输入框选择器
-const INPUT_SELECTORS = [
-  'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="image"])',
-  'textarea',
-  '[contenteditable="true"]',
-  '[contenteditable=""]',
-  'select',
-  '[role="textbox"]',
-  '[role="searchbox"]',
-  '[role="combobox"]'
-].join(', ')
-
-/**
- * 获取页面中所有输入框元素
- */
-function getAllInputElements(): HTMLElement[] {
-  const elements = document.querySelectorAll<HTMLElement>(INPUT_SELECTORS)
-  return Array.from(elements).filter(el => {
-    // 过滤隐藏元素
-    const style = window.getComputedStyle(el)
-    return style.display !== 'none' &&
-           style.visibility !== 'hidden' &&
-           el.offsetWidth > 0 &&
-           el.offsetHeight > 0
-  })
-}
-
-/**
- * 提取输入框元素信息
- */
-function getElementInfo(el: HTMLElement): InputElementInfo {
-  return {
-    tagName: el.tagName.toLowerCase(),
-    type: el.getAttribute('type') || undefined,
-    id: el.id || undefined,
-    name: el.getAttribute('name') || undefined,
-    placeholder: el.getAttribute('placeholder') || undefined
+declare global {
+  interface Window {
+    __INPUT_HIGHLIGHTER_LOADED__?: boolean
   }
 }
 
-/**
- * 高亮单个元素
- */
-function highlightElement(el: HTMLElement): void {
-  // 检查是否已高亮
-  if (el.hasAttribute(HIGHLIGHT_ATTR)) {
-    return
-  }
-
-  // 保存原始样式
-  originalStyles.set(el, {
-    border: el.style.border || '',
-    boxShadow: el.style.boxShadow || '',
-    transition: el.style.transition || ''
-  })
-
-  // 应用高亮样式
-  el.style.border = HIGHLIGHT_STYLES.border
-  el.style.boxShadow = HIGHLIGHT_STYLES.boxShadow
-  el.style.transition = HIGHLIGHT_STYLES.transition
-
-  // 标记元素
-  el.setAttribute(HIGHLIGHT_ATTR, 'true')
-  el.classList.add(HIGHLIGHT_CLASS)
+// 防止重复注入（manifest 静态注入 + scripting 动态注入可能叠加）
+if (!window.__INPUT_HIGHLIGHTER_LOADED__) {
+  window.__INPUT_HIGHLIGHTER_LOADED__ = true
+  init()
 }
 
-/**
- * 清除单个元素的高亮
- */
-function clearElementHighlight(el: HTMLElement): void {
-  if (!el.hasAttribute(HIGHLIGHT_ATTR)) {
-    return
+function init(): void {
+  let observer: MutationObserver | null = null
+  let rescanTimer: number | null = null
+
+  const OBSERVER_OPTIONS: MutationObserverInit = {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    // 不监听扩展自身的标记属性，避免标记变更触发重扫
+    attributeFilter: ['style', 'class', 'hidden', 'disabled', 'readonly', 'contenteditable', 'type']
   }
 
-  // 恢复原始样式
-  const original = originalStyles.get(el)
-  if (original) {
-    el.style.border = original.border
-    el.style.boxShadow = original.boxShadow
-    el.style.transition = original.transition
-    originalStyles.delete(el)
-  } else {
-    // 如果没有保存的原始样式，则清空
-    el.style.border = ''
-    el.style.boxShadow = ''
-    el.style.transition = ''
-  }
-
-  // 移除标记
-  el.removeAttribute(HIGHLIGHT_ATTR)
-  el.classList.remove(HIGHLIGHT_CLASS)
-}
-
-/**
- * 高亮所有输入框
- */
-function highlightAllInputs(): { count: number; elements: InputElementInfo[] } {
-  const inputs = getAllInputElements()
-  const elementsInfo: InputElementInfo[] = []
-
-  inputs.forEach(el => {
-    highlightElement(el)
-    elementsInfo.push(getElementInfo(el))
-  })
-
-  console.log(`[Input Highlighter] 已标识 ${inputs.length} 个输入框元素`)
-
-  return {
-    count: inputs.length,
-    elements: elementsInfo
-  }
-}
-
-/**
- * 清除所有高亮
- */
-function clearAllHighlights(): number {
-  const highlightedElements = document.querySelectorAll<HTMLElement>(`[${HIGHLIGHT_ATTR}]`)
-
-  highlightedElements.forEach(el => {
-    clearElementHighlight(el)
-  })
-
-  console.log(`[Input Highlighter] 已清除 ${highlightedElements.length} 个输入框标识`)
-
-  return highlightedElements.length
-}
-
-/**
- * 获取当前高亮状态
- */
-function getHighlightStatus(): { isHighlighted: boolean; count: number } {
-  const highlightedElements = document.querySelectorAll(`[${HIGHLIGHT_ATTR}]`)
-  return {
-    isHighlighted: highlightedElements.length > 0,
-    count: highlightedElements.length
-  }
-}
-
-// 监听来自侧边栏的消息
-chrome.runtime.onMessage.addListener((
-  message: HighlightMessage,
-  _sender: chrome.runtime.MessageSender,
-  sendResponse: (response: HighlightResponse) => void
-) => {
-  console.log('[Input Highlighter] 收到消息:', message)
-
-  try {
-    switch (message.action) {
-      case 'highlight': {
-        const result = highlightAllInputs()
-        sendResponse({
-          success: true,
-          count: result.count,
-          elements: result.elements
-        })
-        break
+  /** 防抖重扫：动态新增的输入框（含 SPA 路由切换）会被自动高亮 */
+  const scheduleRescan = (): void => {
+    if (rescanTimer !== null) return
+    rescanTimer = window.setTimeout(() => {
+      rescanTimer = null
+      try {
+        highlightAllInputs(document)
+        observeShadowRoots()
+      } catch (error) {
+        console.error('[Input Highlighter] 动态重扫失败:', error)
       }
+    }, 100)
+  }
 
-      case 'clear': {
-        const count = clearAllHighlights()
-        sendResponse({
-          success: true,
-          count
-        })
-        break
+  /** Shadow DOM 的变更不会被主文档的 observer 捕获，需要分别监听 */
+  const observeShadowRoots = (): void => {
+    if (!observer) return
+    collectShadowRoots(document).forEach(sr => {
+      try {
+        observer!.observe(sr, OBSERVER_OPTIONS)
+      } catch {
+        // 个别 root 监听失败不影响整体功能
       }
-
-      case 'getStatus': {
-        const status = getHighlightStatus()
-        sendResponse({
-          success: true,
-          isHighlighted: status.isHighlighted,
-          count: status.count
-        })
-        break
-      }
-
-      default:
-        sendResponse({
-          success: false,
-          error: '未知操作'
-        })
-    }
-  } catch (error) {
-    console.error('[Input Highlighter] 处理消息出错:', error)
-    sendResponse({
-      success: false,
-      error: error instanceof Error ? error.message : '未知错误'
     })
   }
 
-  // 返回true表示异步响应
-  return true
-})
+  const startObserver = (): void => {
+    if (observer || !document.documentElement) return
+    observer = new MutationObserver((mutations) => {
+      for (const mutation of mutations) {
+        // 忽略扩展自身 class 变更，双保险避免循环
+        if (
+          mutation.type === 'attributes' &&
+          mutation.attributeName === 'class' &&
+          (mutation.target as HTMLElement).hasAttribute('data-input-highlighter')
+        ) {
+          continue
+        }
+        scheduleRescan()
+        break
+      }
+    })
+    observer.observe(document.documentElement, OBSERVER_OPTIONS)
+    observeShadowRoots()
+  }
 
-// 脚本加载完成日志
-console.log('[Input Highlighter] Content script 已加载')
+  const stopObserver = (): void => {
+    observer?.disconnect()
+    observer = null
+    if (rescanTimer !== null) {
+      window.clearTimeout(rescanTimer)
+      rescanTimer = null
+    }
+  }
+
+  // 监听 background 通过 frameId 定向转发的消息
+  chrome.runtime.onMessage.addListener((
+    message: HighlightMessage,
+    _sender: chrome.runtime.MessageSender,
+    sendResponse: (response: HighlightResponse) => void
+  ) => {
+    try {
+      switch (message.action) {
+        case 'highlight': {
+          const result = highlightAllInputs(document)
+          startObserver()
+          console.log(`[Input Highlighter] 本 frame 已标识 ${result.count} 个输入框元素`)
+          sendResponse({ success: true, count: result.count, elements: result.elements })
+          break
+        }
+
+        case 'clear': {
+          stopObserver()
+          const count = clearAllHighlights(document)
+          console.log(`[Input Highlighter] 本 frame 已清除 ${count} 个输入框标识`)
+          sendResponse({ success: true, count })
+          break
+        }
+
+        case 'getStatus': {
+          const status = getHighlightStatus(document)
+          sendResponse({
+            success: true,
+            isHighlighted: status.isHighlighted,
+            count: status.count,
+            elements: status.elements
+          })
+          break
+        }
+
+        default:
+          sendResponse({ success: false, error: '未知操作' })
+      }
+    } catch (error) {
+      // 异常页面（如 CSP 严格、DOM 异常）不应导致扩展崩溃
+      console.error('[Input Highlighter] 处理消息出错:', error)
+      sendResponse({
+        success: false,
+        error: error instanceof Error ? error.message : '未知错误'
+      })
+    }
+
+    return true
+  })
+
+  console.log('[Input Highlighter] Content script 已加载')
+}
