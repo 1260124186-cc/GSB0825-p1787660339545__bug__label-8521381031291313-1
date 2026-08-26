@@ -95,8 +95,23 @@
             <div class="item-content">
               <span class="item-tag">{{ item.tagName }}</span>
               <span v-if="item.type" class="item-type">{{ item.type }}</span>
+              <span v-if="item.frameUrl" class="item-frame" :title="item.frameUrl">iframe</span>
               <span v-if="item.placeholder" class="item-placeholder">{{ item.placeholder }}</span>
             </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 被跳过的 frame 提示 -->
+      <section v-if="skippedFrames.length > 0" class="skipped-section animate-slideInUp">
+        <div class="skipped-header">
+          <el-icon><WarningFilled /></el-icon>
+          <span>已跳过 {{ skippedFrames.length }} 个无法访问的 iframe</span>
+        </div>
+        <div class="skipped-list">
+          <div v-for="frame in skippedFrames" :key="frame.frameId" class="skipped-item">
+            <span class="skipped-url" :title="frame.url">{{ frame.url || 'about:blank' }}</span>
+            <span class="skipped-reason">{{ frame.reason }}</span>
           </div>
         </div>
       </section>
@@ -114,7 +129,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
   Search,
@@ -128,13 +143,45 @@ import {
   RefreshRight,
   List
 } from '@element-plus/icons-vue'
-import type { HighlightStatus, ScanResult, InputElementInfo } from '@/types'
+import type { HighlightStatus, ScanResult, InputElementInfo, SkippedFrame } from '@/types'
 import { getCurrentTab, sendMessageToContentScript } from '@/utils/chrome-api'
 
 // 状态管理
 const status = ref<HighlightStatus>('idle')
 const inputCount = ref(0)
 const scanResult = ref<ScanResult | null>(null)
+const skippedFrames = ref<SkippedFrame[]>([])
+
+// 挂载时同步页面真实高亮状态（覆盖页面已高亮、SPA 切换、重复开关面板等场景）
+onMounted(async () => {
+  try {
+    const tab = await getCurrentTab()
+    if (!tab.id) return
+
+    const response = await sendMessageToContentScript<{
+      success: boolean
+      isHighlighted?: boolean
+      count?: number
+      elements?: InputElementInfo[]
+      skippedFrames?: SkippedFrame[]
+    }>(tab.id, { action: 'getStatus' })
+
+    if (response?.success && response.isHighlighted) {
+      status.value = 'highlighted'
+      inputCount.value = response.count || 0
+      skippedFrames.value = response.skippedFrames || []
+      if (response.elements && response.elements.length > 0) {
+        scanResult.value = {
+          total: response.count || 0,
+          elements: response.elements,
+          timestamp: Date.now()
+        }
+      }
+    }
+  } catch {
+    // content script 未注入或当前为受限页面：保持 idle，不影响后续操作
+  }
+})
 
 // 计算属性
 const statusClass = computed(() => ({
@@ -172,11 +219,13 @@ const handleStart = async () => {
       count?: number
       elements?: InputElementInfo[]
       error?: string
+      skippedFrames?: SkippedFrame[]
     }>(tab.id, { action: 'highlight' })
 
     if (response && response.success) {
       status.value = 'highlighted'
       inputCount.value = response.count || 0
+      skippedFrames.value = response.skippedFrames || []
 
       if (response.elements) {
         scanResult.value = {
@@ -191,6 +240,15 @@ const handleStart = async () => {
         type: 'success',
         duration: 3000
       })
+
+      // 有 frame 被跳过时给出明确提示
+      if (skippedFrames.value.length > 0) {
+        ElMessage({
+          message: `已跳过 ${skippedFrames.value.length} 个无法访问的 iframe（跨域受限或已导航）`,
+          type: 'warning',
+          duration: 4000
+        })
+      }
     } else {
       throw new Error(response?.error || '扫描失败')
     }
@@ -232,6 +290,7 @@ const handleClear = async () => {
       status.value = 'idle'
       inputCount.value = 0
       scanResult.value = null
+      skippedFrames.value = []
 
       ElMessage({
         message: '已清除所有标识',
@@ -609,6 +668,14 @@ const handleClear = async () => {
       color: var(--success-light);
     }
 
+    .item-frame {
+      padding: 2px 8px;
+      background: rgba(230, 162, 60, 0.2);
+      border-radius: 4px;
+      font-size: 10px;
+      color: #e6a23c;
+    }
+
     .item-placeholder {
       font-size: 11px;
       color: var(--text-muted);
@@ -616,6 +683,58 @@ const handleClear = async () => {
       text-overflow: ellipsis;
       white-space: nowrap;
       max-width: 150px;
+    }
+  }
+}
+
+// 被跳过 frame 提示区域
+.skipped-section {
+  background: var(--card-gradient);
+  border: 1px solid rgba(230, 162, 60, 0.4);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  box-shadow: var(--shadow-card);
+
+  .skipped-header {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    padding: var(--spacing-sm) var(--spacing-md);
+    background: rgba(230, 162, 60, 0.1);
+    border-bottom: 1px solid var(--divider-color);
+    color: #e6a23c;
+    font-weight: 500;
+    font-size: 13px;
+  }
+
+  .skipped-list {
+    max-height: 120px;
+    overflow-y: auto;
+  }
+
+  .skipped-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: var(--spacing-sm) var(--spacing-md);
+    border-bottom: 1px solid var(--divider-color);
+
+    &:last-child {
+      border-bottom: none;
+    }
+
+    .skipped-url {
+      font-size: 11px;
+      font-family: var(--font-mono);
+      color: var(--text-secondary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .skipped-reason {
+      font-size: 11px;
+      color: var(--text-muted);
     }
   }
 }
