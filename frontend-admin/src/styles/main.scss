@@ -1,0 +1,198 @@
+// ============================================
+// Edge Input Highlighter - 主样式文件
+// ============================================
+
+@use './variables.scss' as *;
+@use 'sass:color';
+
+// 重置样式
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  font-family: var(--font-family);
+  background: var(--bg-gradient);
+  color: var(--text-primary);
+  line-height: $line-height-normal;
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+// 滚动条样式
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-dark);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-light);
+  border-radius: 3px;
+
+  &:hover {
+    background: var(--text-muted);
+  }
+}
+
+// 选中文本样式
+::selection {
+  background: rgba($primary-color, 0.4);
+  color: $text-primary;
+}
+
+// 链接样式
+a {
+  color: var(--primary-light);
+  text-decoration: none;
+  transition: color var(--transition-fast);
+
+  &:hover {
+    color: var(--primary-color);
+  }
+}
+
+// Element Plus 覆盖样式
+.el-button {
+  font-family: var(--font-family);
+  font-weight: 500;
+  border-radius: var(--radius-md);
+  transition: all var(--transition-normal);
+
+  &--primary {
+    background: var(--primary-gradient);
+    border: none;
+    box-shadow: var(--shadow-glow);
+
+    &:hover,
+    &:focus {
+      background: linear-gradient(135deg, $primary-light 0%, $primary-color 100%);
+      box-shadow: 0 0 30px rgba($primary-color, 0.5);
+      transform: translateY(-1px);
+    }
+
+    &:active {
+      transform: translateY(0);
+    }
+
+    &.is-loading {
+      opacity: 0.8;
+    }
+  }
+
+  &--success {
+    background: linear-gradient(135deg, $success-color 0%, color.adjust($success-color, $lightness: -10%) 100%);
+    border: none;
+
+    &:hover {
+      background: linear-gradient(135deg, $success-light 0%, $success-color 100%);
+    }
+  }
+
+  &--danger {
+    background: linear-gradient(135deg, $accent-color 0%, $accent-dark 100%);
+    border: none;
+
+    &:hover {
+      background: linear-gradient(135deg, $accent-light 0%, $accent-color 100%);
+    }
+  }
+}
+
+.el-card {
+  background: var(--card-gradient);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+
+  .el-card__header {
+    border-bottom: 1px solid var(--divider-color);
+    padding: var(--spacing-md) var(--spacing-lg);
+  }
+
+  .el-card__body {
+    padding: var(--spacing-lg);
+  }
+}
+
+.el-message {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+
+  .el-message__content {
+    color: var(--text-primary);
+  }
+}
+
+// 动画
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.6;
+  }
+}
+
+@keyframes slideInUp {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes glow {
+  0%, 100% {
+    box-shadow: 0 0 20px rgba($primary-color, 0.3);
+  }
+  50% {
+    box-shadow: 0 0 40px rgba($primary-color, 0.5);
+  }
+}
+
+.animate-fadeIn {
+  animation: fadeIn 0.4s ease forwards;
+}
+
+.animate-slideInUp {
+  animation: slideInUp 0.5s ease forwards;
+}
+
+.animate-pulse {
+  animation: pulse 2s ease-in-out infinite;
+}
+
+.animate-glow {
+  animation: glow 2s ease-in-out infinite;
+}

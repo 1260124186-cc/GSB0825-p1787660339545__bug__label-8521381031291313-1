@@ -1,0 +1,152 @@
+// ============================================
+// Edge Input Highlighter - 设计系统变量
+// ============================================
+
+@use 'sass:color';
+
+// 主色调 - 深蓝科技风格
+$primary-color: #1a73e8;
+$primary-light: #4a9af5;
+$primary-dark: #0d5bba;
+$primary-gradient: linear-gradient(135deg, #1a73e8 0%, #0d5bba 100%);
+
+// 强调色 - 用于高亮和警告
+$accent-color: #ff6b6b;
+$accent-light: #ff8e8e;
+$accent-dark: #e55050;
+$success-color: #10b981;
+$success-light: #34d399;
+$warning-color: #f59e0b;
+$warning-light: #fbbf24;
+
+// 背景色系
+$bg-dark: #0f172a;
+$bg-secondary: #1e293b;
+$bg-tertiary: #334155;
+$bg-card: #1e293b;
+$bg-card-hover: #273548;
+
+// 文字色系
+$text-primary: #f8fafc;
+$text-secondary: #94a3b8;
+$text-muted: #64748b;
+$text-disabled: #475569;
+
+// 边框和分割线
+$border-color: #334155;
+$border-light: #475569;
+$divider-color: rgba(255, 255, 255, 0.08);
+
+// 阴影
+$shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+$shadow-md: 0 4px 6px rgba(0, 0, 0, 0.4);
+$shadow-lg: 0 10px 15px rgba(0, 0, 0, 0.5);
+$shadow-xl: 0 20px 25px rgba(0, 0, 0, 0.6);
+$shadow-glow: 0 0 20px rgba(26, 115, 232, 0.3);
+$shadow-card: 0 4px 20px rgba(0, 0, 0, 0.3);
+
+// 间距系统 (8px 基准)
+$spacing-xs: 4px;
+$spacing-sm: 8px;
+$spacing-md: 16px;
+$spacing-lg: 24px;
+$spacing-xl: 32px;
+$spacing-2xl: 48px;
+
+// 圆角
+$radius-sm: 6px;
+$radius-md: 10px;
+$radius-lg: 14px;
+$radius-xl: 20px;
+$radius-full: 9999px;
+
+// 字体
+$font-family: 'Segoe UI', 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif;
+$font-mono: 'SF Mono', 'Fira Code', 'Monaco', monospace;
+
+// 字号
+$font-size-xs: 11px;
+$font-size-sm: 12px;
+$font-size-base: 14px;
+$font-size-md: 16px;
+$font-size-lg: 18px;
+$font-size-xl: 22px;
+$font-size-2xl: 28px;
+
+// 行高
+$line-height-tight: 1.25;
+$line-height-normal: 1.5;
+$line-height-relaxed: 1.75;
+
+// 过渡动画
+$transition-fast: 0.15s ease;
+$transition-normal: 0.25s ease;
+$transition-slow: 0.4s ease;
+$transition-bounce: 0.3s cubic-bezier(0.68, -0.55, 0.265, 1.55);
+
+// 渐变背景
+$bg-gradient: linear-gradient(180deg, $bg-dark 0%, color.adjust($bg-dark, $lightness: -3%) 100%);
+$card-gradient: linear-gradient(145deg, $bg-card 0%, color.adjust($bg-card, $lightness: -3%) 100%);
+
+// CSS变量导出
+:root {
+  // 颜色
+  --primary-color: #{$primary-color};
+  --primary-light: #{$primary-light};
+  --primary-dark: #{$primary-dark};
+  --primary-gradient: #{$primary-gradient};
+
+  --accent-color: #{$accent-color};
+  --accent-light: #{$accent-light};
+  --success-color: #{$success-color};
+  --success-light: #{$success-light};
+  --warning-color: #{$warning-color};
+
+  // 背景
+  --bg-dark: #{$bg-dark};
+  --bg-secondary: #{$bg-secondary};
+  --bg-tertiary: #{$bg-tertiary};
+  --bg-card: #{$bg-card};
+  --bg-card-hover: #{$bg-card-hover};
+  --bg-gradient: #{$bg-gradient};
+  --card-gradient: #{$card-gradient};
+
+  // 文字
+  --text-primary: #{$text-primary};
+  --text-secondary: #{$text-secondary};
+  --text-muted: #{$text-muted};
+
+  // 边框
+  --border-color: #{$border-color};
+  --border-light: #{$border-light};
+  --divider-color: #{$divider-color};
+
+  // 阴影
+  --shadow-sm: #{$shadow-sm};
+  --shadow-md: #{$shadow-md};
+  --shadow-lg: #{$shadow-lg};
+  --shadow-card: #{$shadow-card};
+  --shadow-glow: #{$shadow-glow};
+
+  // 间距
+  --spacing-xs: #{$spacing-xs};
+  --spacing-sm: #{$spacing-sm};
+  --spacing-md: #{$spacing-md};
+  --spacing-lg: #{$spacing-lg};
+  --spacing-xl: #{$spacing-xl};
+
+  // 圆角
+  --radius-sm: #{$radius-sm};
+  --radius-md: #{$radius-md};
+  --radius-lg: #{$radius-lg};
+  --radius-xl: #{$radius-xl};
+  --radius-full: #{$radius-full};
+
+  // 字体
+  --font-family: #{$font-family};
+  --font-mono: #{$font-mono};
+
+  // 过渡
+  --transition-fast: #{$transition-fast};
+  --transition-normal: #{$transition-normal};
+}
