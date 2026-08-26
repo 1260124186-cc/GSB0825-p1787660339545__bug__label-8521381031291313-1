@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>Input Highlighter 手工验证页面</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 900px; margin: 0 auto; padding: 24px; }
+    section { border: 1px solid #ddd; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+    h2 { margin-top: 0; font-size: 16px; }
+    h2 .expect { font-size: 12px; color: #666; font-weight: normal; margin-left: 8px; }
+    label { display: block; margin: 8px 0; }
+    input, textarea, select { margin-left: 8px; }
+    button { margin: 4px 8px 4px 0; padding: 6px 12px; cursor: pointer; }
+    #checklist li { margin: 6px 0; font-size: 14px; }
+    .route { display: none; }
+    .route.active { display: block; }
+  </style>
+</head>
+<body>
+  <h1>Input Highlighter 手工验证页面</h1>
+  <p>加载扩展后打开侧边栏，按底部"验证清单"逐项操作。本页覆盖：识别准确性、动态新增、SPA 路由切换、Shadow DOM、iframe、敏感信息安全。</p>
+
+  <section>
+    <h2>1. 正常输入元素 <span class="expect">预期：全部被高亮（共 8 个）</span></h2>
+    <label>文本 <input type="text" placeholder="普通文本"></label>
+    <label>密码 <input type="password" placeholder="密码框也应高亮"></label>
+    <label>邮箱 <input type="email" placeholder="email@example.com"></label>
+    <label>搜索 <input type="search" placeholder="搜索"></label>
+    <label>多行 <textarea placeholder="textarea"></textarea></label>
+    <label>下拉 <select><option>选项</option></select></label>
+    <div contenteditable="true" style="border:1px dashed #aaa; padding:8px; margin-top:8px;">可编辑区域</div>
+    <div role="textbox" style="border:1px dashed #aaa; padding:8px; margin-top:8px;">role=textbox</div>
+  </section>
+
+  <section>
+    <h2>2. 应排除的元素 <span class="expect">预期：全部不高亮</span></h2>
+    <label>禁用 <input type="text" disabled placeholder="disabled"></label>
+    <label>只读 <input type="text" readonly placeholder="readonly"></label>
+    <label>隐藏类型 <input type="hidden" value="hidden"></label>
+    <label>按钮 <input type="button" value="button"></label>
+    <label>display:none <input type="text" style="display:none"></label>
+    <label>visibility:hidden <input type="text" style="visibility:hidden"></label>
+    <label>opacity:0 <input type="text" style="opacity:0"></label>
+    <label>hidden 属性 <input type="text" hidden></label>
+    <label>移出屏幕 <input type="text" style="position:absolute; left:-9999px;"></label>
+    <fieldset disabled style="margin-top:8px;">
+      <legend>disabled fieldset</legend>
+      <input type="text" placeholder="继承禁用">
+    </fieldset>
+    <div contenteditable="false" style="border:1px dashed #aaa; padding:8px; margin-top:8px;">不可编辑区域</div>
+  </section>
+
+  <section>
+    <h2>3. 动态新增 <span class="expect">预期：高亮开启状态下新增元素会被自动高亮</span></h2>
+    <button id="add-input">立即新增一个输入框</button>
+    <button id="add-input-delay">2 秒后新增一个输入框</button>
+    <div id="dynamic-container"></div>
+  </section>
+
+  <section>
+    <h2>4. SPA 路由切换 <span class="expect">预期：切换后新表单的输入框自动高亮，旧表单高亮消失</span></h2>
+    <button onclick="location.hash='#/page-a'">路由 A</button>
+    <button onclick="location.hash='#/page-b'">路由 B</button>
+    <div id="route-a" class="route active">
+      <label>路由A-输入1 <input type="text" placeholder="A1"></label>
+      <label>路由A-输入2 <input type="text" placeholder="A2"></label>
+    </div>
+    <div id="route-b" class="route">
+      <label>路由B-多行 <textarea placeholder="B1"></textarea></label>
+      <label>路由B-下拉 <select><option>B2</option></select></label>
+    </div>
+  </section>
+
+  <section>
+    <h2>5. Shadow DOM <span class="expect">预期：ShadowRoot 内输入框被高亮</span></h2>
+    <div id="shadow-host"></div>
+  </section>
+
+  <section>
+    <h2>6. iframe <span class="expect">预期：srcdoc 同源 iframe 内输入框被高亮并计入总数；data: iframe 被跳过，侧边栏显示跳过提示</span></h2>
+    <p style="font-size:13px; color:#666;">下方依次为：srcdoc 同源 iframe（应高亮）、data: URL iframe（opaque origin，应跳过并提示）。</p>
+    <iframe id="same-origin-frame" style="width:100%; height:80px; border:1px solid #ccc;"></iframe>
+    <br>
+    <iframe id="data-frame" style="width:100%; height:80px; border:1px solid #ccc; margin-top:8px;"
+      src="data:text/html,<label>data iframe 输入框 <input type='text' placeholder='不应高亮'></label>"></iframe>
+  </section>
+
+  <section>
+    <h2>7. 重复开关压力测试 <span class="expect">预期：自动开关 5 次后无重复、无残留</span></h2>
+    <p style="font-size:13px; color:#666;">在侧边栏手动快速交替点击"开始扫描/清除标识"5 次以上，观察计数稳定（不递增）。</p>
+    <button id="toggle-dom">模拟 SPA 反复挂载/卸载表单（10 次）</button>
+    <div id="stress-container"></div>
+  </section>
+
+  <section>
+    <h2>8. srcdoc iframe 自动验证 <span class="expect">在侧边栏扫描/清除后点击对应按钮，直接检查 iframe 内真实 DOM</span></h2>
+    <p style="font-size:13px; color:#666;">
+      操作流程：① 侧边栏点"开始扫描" → 点下方"验证高亮"；② 侧边栏点"清除标识" → 点下方"验证无残留"。
+    </p>
+    <button id="check-highlight">验证：srcdoc iframe 已高亮</button>
+    <button id="check-clear">验证：srcdoc iframe 清除无残留</button>
+    <pre id="verify-result" style="margin-top:8px; padding:8px; background:#f5f5f5; border-radius:4px; font-size:12px; min-height:20px;">尚未验证</pre>
+  </section>
+
+  <section id="checklist">
+    <h2>验证清单</h2>
+    <ol>
+      <li>点击"开始扫描"：第 1 节 8 个元素出现红框；第 2 节元素均无红框；侧边栏计数 = 顶层页面（含 Shadow DOM、当前路由）+ 可访问 iframe 内数量之和。</li>
+      <li>第 6 节 srcdoc 同源 iframe 内输入框有红框，结果列表中该元素带 iframe 标记；data: iframe 内输入框无红框，侧边栏出现"已跳过 1 个无法访问的 iframe"提示并显示原因。扫描后用第 8 节"验证高亮"按钮确认 iframe 内标记与注入样式存在，清除后用"验证无残留"按钮确认全部移除。</li>
+      <li>再次点击"开始扫描"（重新打开侧边栏后）：计数不翻倍、结果列表不重复。</li>
+      <li>高亮开启时点击第 3 节按钮：新增的输入框在约 0.1 秒后自动出现红框。</li>
+      <li>高亮开启时切换第 4 节路由：新路由的输入框自动高亮，隐藏的旧输入框红框消失。</li>
+      <li>第 5 节 Shadow DOM 内输入框有红框。</li>
+      <li>在密码框输入内容后，打开 DevTools Console：日志中不出现输入的内容（只有数量日志）。</li>
+      <li>点击"清除标识"：所有红框消失（包括 srcdoc iframe 内和 Shadow DOM 内）；检查第 1 节元素，页面原有 class / style 保持不变；Elements 面板中无 data-input-highlighter 属性、无 input-highlighter-marked class、无 input-highlighter-style 样式标签。</li>
+      <li>第 7 节：快速交替"开始扫描/清除标识"5 次以上，每次计数稳定、清除后无残留；点击"模拟 SPA 反复挂载/卸载"后再扫描，计数与当前 DOM 一致。</li>
+      <li>刷新页面后直接点击"开始扫描"：正常工作（content script 未注入时 background 会逐 frame 自动补注入）。</li>
+      <li>在 edge://settings 等内置页面打开侧边栏点击"开始扫描"：提示无法使用，扩展不崩溃。</li>
+      <li>高亮开启状态下刷新页面：红框自然消失（DOM 重建），侧边栏重新打开后状态同步为"等待操作"。</li>
+      <li>打开含跨域 iframe 的任意网站（如嵌入地图/广告）：可访问的 iframe 被高亮，无权限的 iframe 出现在跳过列表中，扩展不报错崩溃。</li>
+    </ol>
+  </section>
+
+  <script>
+    // 动态新增
+    document.getElementById('add-input').addEventListener('click', () => {
+      const input = document.createElement('input')
+      input.type = 'text'
+      input.placeholder = '动态新增-' + Date.now()
+      document.getElementById('dynamic-container').appendChild(input)
+    })
+    document.getElementById('add-input-delay').addEventListener('click', () => {
+      setTimeout(() => document.getElementById('add-input').click(), 2000)
+    })
+
+    // SPA 路由模拟
+    function renderRoute() {
+      const isB = location.hash === '#/page-b'
+      document.getElementById('route-a').classList.toggle('active', !isB)
+      document.getElementById('route-b').classList.toggle('active', isB)
+    }
+    window.addEventListener('hashchange', renderRoute)
+    renderRoute()
+
+    // Shadow DOM
+    const host = document.getElementById('shadow-host')
+    const shadow = host.attachShadow({ mode: 'open' })
+    shadow.innerHTML = '<input type="text" placeholder="Shadow DOM 内输入框" style="padding:6px;">'
+
+    // 同源 iframe
+    document.getElementById('same-origin-frame').srcdoc =
+      '<label>iframe 内输入框 <input type="text" placeholder="iframe input"></label>'
+
+    // SPA 反复挂载/卸载压力测试
+    document.getElementById('toggle-dom').addEventListener('click', async () => {
+      const container = document.getElementById('stress-container')
+      for (let i = 0; i < 10; i++) {
+        container.innerHTML = '<input type="text" placeholder="stress-' + i + '">'
+        await new Promise(r => setTimeout(r, 150))
+        container.innerHTML = ''
+        await new Promise(r => setTimeout(r, 150))
+      }
+      container.innerHTML = '<input type="text" placeholder="stress-final">'
+    })
+
+    // srcdoc iframe 真实 DOM 验证（同源，可直接访问 contentDocument）
+    function inspectSrcdocFrame() {
+      const frame = document.getElementById('same-origin-frame')
+      const doc = frame.contentDocument
+      if (!doc) return { accessible: false }
+      const input = doc.querySelector('input')
+      if (!input) return { accessible: true, found: false }
+      return {
+        accessible: true,
+        found: true,
+        hasAttr: input.hasAttribute('data-input-highlighter'),
+        hasClass: input.classList.contains('input-highlighter-marked'),
+        hasInjectedStyle: !!doc.getElementById('input-highlighter-style'),
+        inlineStyle: input.getAttribute('style')
+      }
+    }
+
+    function reportVerify(title, pass, detail) {
+      const el = document.getElementById('verify-result')
+      el.textContent = (pass ? '✅ ' : '❌ ') + title + (pass ? '通过' : '未通过') + '\n' + JSON.stringify(detail, null, 2)
+      el.style.background = pass ? '#e6f7e6' : '#fdecec'
+    }
+
+    document.getElementById('check-highlight').addEventListener('click', () => {
+      const r = inspectSrcdocFrame()
+      const pass = r.accessible && r.found && r.hasAttr && r.hasClass && r.hasInjectedStyle
+      reportVerify('高亮验证：srcdoc iframe 内输入框已标记、样式已注入 ', pass, r)
+    })
+
+    document.getElementById('check-clear').addEventListener('click', () => {
+      const r = inspectSrcdocFrame()
+      const pass = r.accessible && r.found && !r.hasAttr && !r.hasClass && !r.hasInjectedStyle && !r.inlineStyle
+      reportVerify('清除验证：无标记属性、无标记 class、无注入样式、内联样式未改动 ', pass, r)
+    })
+  </script>
+</body>
+</html>
