@@ -4,7 +4,7 @@
 
 // 消息类型
 export interface HighlightMessage {
-  action: 'highlight' | 'clear' | 'getStatus'
+  action: 'highlight' | 'clear' | 'getStatus' | 'ping'
   tabId?: number
 }
 
