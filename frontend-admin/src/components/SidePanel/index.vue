@@ -114,7 +114,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
   Search,
@@ -128,13 +128,20 @@ import {
   RefreshRight,
   List
 } from '@element-plus/icons-vue'
-import type { HighlightStatus, ScanResult, InputElementInfo } from '@/types'
-import { getCurrentTab, sendMessageToContentScript } from '@/utils/chrome-api'
+import type { HighlightStatus, ScanResult } from '@/types'
+import {
+  getCurrentTab,
+  sendMessageToContentScript,
+  getContentScriptStatus,
+  getTabActiveState
+} from '@/utils/chrome-api'
 
 // 状态管理
 const status = ref<HighlightStatus>('idle')
 const inputCount = ref(0)
 const scanResult = ref<ScanResult | null>(null)
+let currentTabId: number | null = null
+let statusPollTimer: ReturnType<typeof setInterval> | null = null
 
 // 计算属性
 const statusClass = computed(() => ({
@@ -154,40 +161,72 @@ const statusText = computed(() => {
   return statusMap[status.value] || '未知状态'
 })
 
+// 同步当前标签页状态（侧边栏打开、切换标签页时调用）
+async function syncCurrentTabStatus(): Promise<void> {
+  try {
+    const tab = await getCurrentTab()
+    if (!tab || !tab.id) return
+
+    // 标签页发生变化，清空旧结果
+    if (currentTabId !== tab.id) {
+      currentTabId = tab.id
+      scanResult.value = null
+      inputCount.value = 0
+      status.value = 'idle'
+    }
+
+    // 先查 background 轻量状态
+    const active = await getTabActiveState(tab.id)
+    if (active) {
+      // 再向 content script 查询实际数量
+      const cs = await getContentScriptStatus(tab.id)
+      if (cs.isHighlighted) {
+        status.value = 'highlighted'
+        inputCount.value = cs.count
+      } else {
+        status.value = 'idle'
+        inputCount.value = 0
+      }
+    } else {
+      status.value = 'idle'
+      inputCount.value = 0
+    }
+  } catch {
+    // 静默失败，侧边栏仍可手动点击
+    status.value = 'idle'
+  }
+}
+
 // 开始扫描
 const handleStart = async () => {
   try {
     status.value = 'scanning'
 
-    // 获取当前活动标签页
     const tab = await getCurrentTab()
-
     if (!tab.id) {
       throw new Error('无法获取当前标签页ID')
     }
+    currentTabId = tab.id
 
-    // 向content script发送消息
-    const response = await sendMessageToContentScript<{
-      success: boolean
-      count?: number
-      elements?: InputElementInfo[]
-      error?: string
-    }>(tab.id, { action: 'highlight' })
+    const response = await sendMessageToContentScript(tab.id, 'highlight')
 
     if (response && response.success) {
       status.value = 'highlighted'
       inputCount.value = response.count || 0
 
-      if (response.elements) {
+      if (response.elements && response.elements.length > 0) {
         scanResult.value = {
           total: response.count || 0,
           elements: response.elements,
           timestamp: Date.now()
         }
+      } else {
+        scanResult.value = null
       }
 
+      const frameInfo = buildFrameInfo(response)
       ElMessage({
-        message: `成功标识 ${response.count} 个输入框元素`,
+        message: `成功标识 ${response.count} 个输入框元素${frameInfo}`,
         type: 'success',
         duration: 3000
       })
@@ -204,37 +243,51 @@ const handleStart = async () => {
       duration: 4000
     })
 
-    // 3秒后恢复idle状态
     setTimeout(() => {
-      status.value = 'idle'
+      if (status.value === 'error') status.value = 'idle'
     }, 3000)
   }
+}
+
+// 构建 frame 统计提示（成功/失败/超时）
+function buildFrameInfo(response: {
+  reportedFrames?: number
+  successFrames?: number
+  failedFrames?: number
+  timeoutFrames?: number
+  totalFrames?: number
+}): string {
+  const total = response.totalFrames || response.reportedFrames
+  if (!total || total <= 1) return ''
+  const parts: string[] = [`共 ${total} 个框架`]
+  if (response.timeoutFrames && response.timeoutFrames > 0) {
+    parts.push(`${response.timeoutFrames} 个未响应`)
+  }
+  if (response.failedFrames && response.failedFrames > 0) {
+    parts.push(`${response.failedFrames} 个失败`)
+  }
+  return `（${parts.join('，')}）`
 }
 
 // 清除标识
 const handleClear = async () => {
   try {
-    // 获取当前活动标签页
     const tab = await getCurrentTab()
-
     if (!tab.id) {
       throw new Error('无法获取当前标签页ID')
     }
+    currentTabId = tab.id
 
-    // 向content script发送消息
-    const response = await sendMessageToContentScript<{
-      success: boolean
-      count?: number
-      error?: string
-    }>(tab.id, { action: 'clear' })
+    const response = await sendMessageToContentScript(tab.id, 'clear')
 
     if (response && response.success) {
       status.value = 'idle'
       inputCount.value = 0
       scanResult.value = null
 
+      const frameInfo = buildFrameInfo(response)
       ElMessage({
-        message: '已清除所有标识',
+        message: `已清除所有标识${frameInfo}`,
         type: 'info',
         duration: 2000
       })
@@ -243,13 +296,76 @@ const handleClear = async () => {
     }
   } catch (error) {
     console.error('Clear error:', error)
-    ElMessage({
-      message: error instanceof Error ? error.message : '清除失败，请刷新页面后重试',
-      type: 'error',
-      duration: 3000
-    })
+    const partial = (error as Error & { partial?: { timeoutFrames?: number; failedFrames?: number } })
+      ?.partial
+
+    // 部分 frame 清除失败/超时时，保持高亮态以便用户重试，不翻转到 idle
+    if (partial && (partial.timeoutFrames || partial.failedFrames)) {
+      status.value = 'highlighted'
+      ElMessage({
+        message: `部分框架未响应（超时 ${partial.timeoutFrames || 0}，失败 ${
+          partial.failedFrames || 0
+        }），请重试清除`,
+        type: 'warning',
+        duration: 4000
+      })
+    } else {
+      ElMessage({
+        message: error instanceof Error ? error.message : '清除失败，请刷新页面后重试',
+        type: 'error',
+        duration: 3000
+      })
+    }
   }
 }
+
+// 标签页事件监听
+function onTabActivated() {
+  syncCurrentTabStatus()
+}
+
+function onTabUpdated(
+  _tabId: number,
+  changeInfo: chrome.tabs.TabChangeInfo
+) {
+  if (changeInfo.status === 'complete') {
+    syncCurrentTabStatus()
+  }
+}
+
+// 生命周期
+onMounted(() => {
+  syncCurrentTabStatus()
+
+  // 监听标签页切换
+  if (chrome?.tabs?.onActivated) {
+    chrome.tabs.onActivated.addListener(onTabActivated)
+  }
+  // 监听标签页更新（刷新、导航）
+  if (chrome?.tabs?.onUpdated) {
+    chrome.tabs.onUpdated.addListener(onTabUpdated)
+  }
+
+  // 轮询兜底：每 5 秒同步一次状态（成本很低，只查 getTabActiveState）
+  statusPollTimer = setInterval(() => {
+    if (status.value !== 'scanning') {
+      syncCurrentTabStatus()
+    }
+  }, 5000)
+})
+
+onUnmounted(() => {
+  if (chrome?.tabs?.onActivated) {
+    chrome.tabs.onActivated.removeListener(onTabActivated)
+  }
+  if (chrome?.tabs?.onUpdated) {
+    chrome.tabs.onUpdated.removeListener(onTabUpdated)
+  }
+  if (statusPollTimer) {
+    clearInterval(statusPollTimer)
+    statusPollTimer = null
+  }
+})
 </script>
 
 <style scoped lang="scss">
