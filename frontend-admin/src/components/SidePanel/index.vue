@@ -114,7 +114,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
   Search,
@@ -250,6 +250,38 @@ const handleClear = async () => {
     })
   }
 }
+
+// 侧边栏打开时，主动同步页面真实的高亮状态，
+// 避免出现“页面已刷新但面板仍显示已高亮”之类的状态不一致。
+const syncStatus = async () => {
+  try {
+    const tab = await getCurrentTab()
+    if (!tab.id) return
+
+    const response = await sendMessageToContentScript<{
+      success: boolean
+      isHighlighted?: boolean
+      count?: number
+    }>(tab.id, { action: 'getStatus' })
+
+    if (response && response.success && response.isHighlighted) {
+      status.value = 'highlighted'
+      inputCount.value = response.count || 0
+    } else {
+      status.value = 'idle'
+      inputCount.value = 0
+      scanResult.value = null
+    }
+  } catch (error) {
+    // 受限页面 / 脚本未注入等属预期情况，静默保持 idle，不弹错误、不崩溃
+    console.warn('[Input Highlighter] 状态同步跳过:', error)
+    status.value = 'idle'
+  }
+}
+
+onMounted(() => {
+  syncStatus()
+})
 </script>
 
 <style scoped lang="scss">
