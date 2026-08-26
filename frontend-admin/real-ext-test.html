@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <!-- 抑制浏览器自动请求 /favicon.ico 产生 404 控制台噪音（联调断言会统计 console.error） -->
+  <link rel="icon" href="data:,">
+  <title>Input Highlighter 真实扩展联调页</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px;
+      font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+      background: #ffffff;
+      color: #1f2328;
+    }
+    h1 { font-size: 20px; margin: 0 0 8px; }
+    h2 { font-size: 15px; margin: 20px 0 8px; padding-bottom: 6px; border-bottom: 1px solid #d0d7de; }
+    .hint { color: #57606a; font-size: 13px; line-height: 1.7; margin: 0 0 12px; }
+    code { background: #eff1f3; padding: 1px 6px; border-radius: 4px; color: #cf222e; font-size: 12px; }
+    .row { margin: 8px 0; }
+    input, textarea, select {
+      display: block;
+      margin: 8px 0;
+      padding: 6px 10px;
+      border: 1px solid #ccc;
+      border-radius: 4px;
+      width: 280px;
+    }
+    .box {
+      border: 1px solid #d0d7de;
+      border-radius: 8px;
+      padding: 12px 16px;
+      margin: 10px 0;
+      background: #f6f8fa;
+    }
+    .box .tag {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 600;
+      color: #8250df;
+      background: rgba(130, 80, 223, 0.12);
+      border-radius: 4px;
+      padding: 1px 8px;
+      margin-bottom: 8px;
+    }
+    iframe {
+      display: block;
+      width: 100%;
+      min-height: 200px;
+      margin: 10px 0;
+      border: 2px dashed #1a73e8;
+      background: #f6f8fa;
+      border-radius: 6px;
+    }
+    iframe.restricted { border-color: #cf222e; }
+    .frame-label { font-size: 12px; font-weight: 600; color: #57606a; margin-top: 14px; }
+
+    /* ============================================================
+     * 页面预置样式（回归测试用）：
+     * 页面自身恰好用了与扩展同名的 class / 属性 / style 标记，
+     * 扩展高亮与清除都绝不能破坏这些页面自有内容。
+     * ============================================================ */
+
+    /* 页面自己的 .input-highlighter-marked 规则（绿色虚线轮廓）。
+       扩展高亮规则选择器为 [data-input-highlighter].input-highlighter-marked
+       （双锚定，特异性 0,2,0），仅命中扩展打过属性标记的元素；
+       扩展清除后，页面这条规则必须原样恢复生效。 */
+    .input-highlighter-marked {
+      outline: 3px dashed green !important;
+      outline-offset: 2px;
+    }
+
+    /* 页面预置样式表中另一条无关规则，用于验证扩展不会误删同名 <style> */
+    .preset-marker {
+      outline: 4px dotted purple !important;
+      outline-offset: 2px;
+    }
+
+    .preset-div {
+      padding: 8px 12px;
+      margin: 8px 0;
+      border: 1px solid #d0d7de;
+      border-radius: 4px;
+      background: #fff;
+      width: 280px;
+    }
+  </style>
+
+  <!-- 页面预置的同名 style 标记：扩展只允许删除自己注入的 <style>（簿记内），
+       这个预置 <style data-input-highlighter-style> 必须在清除后原样保留。 -->
+  <style id="preset-style" data-input-highlighter-style="">
+    /* 页面自带的同名样式标记，内容为 .preset-marker 规则的冗余声明，
+       与上方规则保持一致，用于验证样式节点本身不被误删。 */
+  </style>
+</head>
+<body>
+  <h1>Input Highlighter 真实扩展联调页</h1>
+  <p class="hint">
+    本页由<strong>已加载的真实扩展</strong>（<code>--load-extension</code> 加载 dist，
+    service worker / 内容脚本 / 侧边栏全部为真实运行链路）驱动联调，
+    覆盖：受限 iframe 警告与重试、跨域 iframe 高亮、高亮开启后新建 open Shadow DOM 的识别与清除、
+    反复开关稳定性，以及<strong>页面预置同名 class / 属性 / style 不被误伤</strong>的回归验证。
+  </p>
+
+  <h2>① 页面预置同名标记回归区（扩展不得误伤）</h2>
+  <div class="box">
+    <span class="tag">预置同名 class</span>
+    <div class="row">
+      <input id="preset-class-input" class="input-highlighter-marked"
+             placeholder="预置同名 class 的输入框（页面绿色虚线）">
+      <div id="preset-class-div" class="input-highlighter-marked preset-div">
+        预置同名 class 的普通 div（非输入框，任何时候都不应变红）
+      </div>
+    </div>
+  </div>
+
+  <div class="box">
+    <span class="tag">预置同名属性（带值）</span>
+    <div class="row">
+      <input id="preset-attr-input" data-input-highlighter="page-preset-value"
+             placeholder="预置同名属性的输入框（属性值必须保留）">
+      <div id="preset-attr-div" data-input-highlighter="page-div" class="preset-div">
+        预置同名属性的普通 div（属性值 page-div 必须保留，不应变红）
+      </div>
+    </div>
+  </div>
+
+  <div class="box">
+    <span class="tag">预置同名 style 标记</span>
+    <div class="row">
+      <div id="preset-style-target" class="preset-marker preset-div">
+        页面预置 &lt;style data-input-highlighter-style&gt; 规则的目标（紫色点线，
+        扩展清除后样式表与本元素样式都必须原样保留）
+      </div>
+    </div>
+  </div>
+
+  <h2>② 普通输入控件（顶层 frame）</h2>
+  <input id="normal-text" data-rt="top-a" placeholder="顶层普通输入框">
+  <input id="normal-pwd" type="password" data-rt="top-pwd" value="secret123" placeholder="顶层密码框">
+  <textarea id="normal-ta" data-rt="top-ta" placeholder="顶层文本域"></textarea>
+  <input id="normal-disabled" disabled data-rt="top-disabled" placeholder="禁用输入框（不应高亮）">
+  <input id="normal-hidden" type="hidden" data-rt="top-hidden" value="x">
+
+  <h2>③ iframe 矩阵</h2>
+
+  <div class="frame-label">frame A：同源 iframe（127.0.0.1:8124，含已存在 Shadow DOM + 后置 Shadow 宿主）</div>
+  <iframe id="frame-same" title="same-origin frame"
+          src="/real-ext-frame.html?tag=a"></iframe>
+
+  <div class="frame-label">frame B：跨域 iframe（127.0.0.1:<strong>8125</strong> ↔ 页面 8124，端口不同即跨域；
+    由第二个本地静态服务提供，扩展持 &lt;all_urls&gt; 权限可正常注入与通信）</div>
+  <iframe id="frame-cross" title="cross-origin frame"
+          src="http://127.0.0.1:8125/real-ext-frame.html?tag=b"></iframe>
+
+  <div class="frame-label">frame C / D：受限错误页 frame（连接 127.0.0.1:9 与 :10 立即被拒绝，
+    frame 提交为浏览器错误页 —— 声明式 content script 与 chrome.scripting 编程式注入均失败，
+    面板必须明确告警并可重试；frame 移除后重试警告应消失）</div>
+  <iframe id="frame-err1" class="restricted" title="error page frame 1"
+          src="http://127.0.0.1:9/real-ext-frame.html?tag=e1"></iframe>
+  <iframe id="frame-err2" class="restricted" title="error page frame 2"
+          src="http://127.0.0.1:10/real-ext-frame.html?tag=e2"></iframe>
+
+  <div class="frame-label">frame E：data: URL frame（声明式 content script 不匹配 data: 协议，
+    首次扫描时由 background 的 chrome.scripting 兜底注入并高亮，验证注入重试链路真实生效）</div>
+  <iframe id="frame-data" title="data-url frame (scripting fallback)"></iframe>
+
+  <div class="frame-label">frame F：sandbox frame（opaque origin，声明式不注入，
+    同样由 chrome.scripting 兜底注入并高亮）</div>
+  <iframe id="frame-sandbox" title="sandbox frame (scripting fallback)"
+          sandbox="allow-scripts"
+          srcdoc="<!DOCTYPE html><html><body style='font-family:sans-serif;padding:10px;color:#1f2328'>
+            <h3 style='font-size:13px;color:#1a73e8'>sandbox frame（scripting 兜底注入）</h3>
+            <input style='width:240px;padding:6px;border:1px solid #ccc;border-radius:4px' placeholder='sandbox frame 输入框1'>
+            <input style='width:240px;padding:6px;border:1px solid #ccc;border-radius:4px' placeholder='sandbox frame 输入框2'>
+          </body></html>"></iframe>
+
+  <script>
+    // data: URL frame 通过 JS 设置，避免手工 URL 编码
+    ;(function () {
+      var dataHtml =
+        '<!DOCTYPE html><html><body style="font-family:sans-serif;padding:10px;color:#1f2328">' +
+        '<h3 style="font-size:13px;color:#1a73e8">data: frame（scripting 兜底注入）</h3>' +
+        '<input style="width:240px;padding:6px;border:1px solid #ccc;border-radius:4px" placeholder="data frame 输入框1">' +
+        '<input style="width:240px;padding:6px;border:1px solid #ccc;border-radius:4px" placeholder="data frame 输入框2">' +
+        '</body></html>'
+      document.getElementById('frame-data').src =
+        'data:text/html;charset=utf-8,' + encodeURIComponent(dataHtml)
+    })()
+  </script>
+</body>
+</html>

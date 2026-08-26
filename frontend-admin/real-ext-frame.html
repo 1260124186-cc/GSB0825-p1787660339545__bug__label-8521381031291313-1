@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>真实扩展联调 - frame 子页</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 12px;
+      font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+      background: #f6f8fa;
+      color: #1f2328;
+    }
+    h3 { font-size: 13px; margin: 10px 0 6px; color: #57606a; }
+    input, textarea {
+      display: block;
+      margin: 8px 0;
+      padding: 6px 10px;
+      border: 1px solid #ccc;
+      border-radius: 4px;
+      width: 240px;
+    }
+  </style>
+</head>
+<body>
+  <h3>frame 子页（tag=<span id="frame-tag">?</span>）</h3>
+
+  <input data-rt="f-a" placeholder="frame 输入框A">
+  <input type="password" data-rt="f-pwd" value="secret123" placeholder="frame 密码框">
+  <textarea data-rt="f-ta" placeholder="frame 文本域"></textarea>
+  <input disabled data-rt="f-disabled" placeholder="frame 禁用输入框（不应高亮）">
+
+  <h3>高亮前已存在的 open Shadow DOM</h3>
+  <div id="existing-host" data-rt="existing-host"></div>
+
+  <h3>高亮开启后才动态 attachShadow 的宿主（轮询兜底用）</h3>
+  <div id="late-host" data-rt="late-host" style="min-height:28px;"></div>
+
+  <script>
+    document.getElementById('frame-tag').textContent =
+      new URLSearchParams(location.search).get('tag') || '?'
+
+    // 高亮开启前就存在的 open shadow root（内有 1 个输入框）
+    ;(function () {
+      var host = document.getElementById('existing-host')
+      var sr = host.attachShadow({ mode: 'open' })
+      var inp = document.createElement('input')
+      inp.placeholder = '已存在Shadow输入框'
+      sr.appendChild(inp)
+    })()
+  </script>
+</body>
+</html>

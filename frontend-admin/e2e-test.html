@@ -1,0 +1,852 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <!-- 抑制浏览器自动请求 /favicon.ico 产生 404 控制台噪音 -->
+  <link rel="icon" href="data:,">
+  <title>Input Highlighter E2E 联调测试</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px;
+      font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+      background: #0f1115;
+      color: #e6e6e6;
+    }
+    h1 { font-size: 20px; margin: 0 0 8px; }
+    .hint { color: #9aa0a6; font-size: 13px; line-height: 1.7; margin: 0 0 14px; }
+    code { background: #1c2128; padding: 1px 6px; border-radius: 4px; color: #79c0ff; }
+    #harness-banner {
+      padding: 12px 16px;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      margin-bottom: 16px;
+      line-height: 1.6;
+    }
+    #harness-banner.pending { background: #1c2128; color: #9aa0a6; border: 1px solid #30363d; }
+    #harness-banner.pass { background: rgba(46, 160, 67, 0.15); color: #56d364; border: 1px solid rgba(46,160,67,0.4); }
+    #harness-banner.fail { background: rgba(248, 81, 73, 0.15); color: #ff7b72; border: 1px solid rgba(248,81,73,0.4); }
+    #harness-banner .detail {
+      font-weight: 400;
+      font-size: 12px;
+      margin-top: 6px;
+      max-height: 260px;
+      overflow-y: auto;
+      font-family: ui-monospace, Menlo, monospace;
+    }
+    #harness-banner .detail .ok { color: #56d364; }
+    #harness-banner .detail .bad { color: #ff7b72; }
+    #layout { display: flex; gap: 16px; align-items: flex-start; }
+    #page-area {
+      flex: 1;
+      background: #ffffff;
+      color: #1f2328;
+      border-radius: 8px;
+      padding: 16px;
+      min-height: 600px;
+    }
+    #page-area h2 { font-size: 15px; margin: 0 0 12px; }
+    #page-area input, #page-area textarea, #page-area select {
+      display: block;
+      margin: 8px 0;
+      padding: 6px 10px;
+      border: 1px solid #ccc;
+      border-radius: 4px;
+      width: 260px;
+    }
+    #page-area iframe {
+      display: block;
+      width: 100%;
+      min-height: 120px;
+      margin: 10px 0;
+      border: 2px dashed #1a73e8;
+      background: #f6f8fa;
+    }
+    .preset-div {
+      width: 260px;
+      padding: 6px 10px;
+      margin: 8px 0;
+      border: 1px solid #ccc;
+      border-radius: 4px;
+      font-size: 12px;
+      background: #fff;
+    }
+    /* 页面自有的同名 class 规则（绿色虚线，特异性 0,1,0）：
+       扩展双锚定规则 [data-input-highlighter].input-highlighter-marked（0,2,0）
+       仅在扩展补打属性标记后才能覆盖；清除后本规则必须原样恢复生效。
+       本规则只作用于顶层 frame（srcdoc / blob 子 frame 文档独立，不受影响）。 */
+    .input-highlighter-marked {
+      outline: 3px dashed green !important;
+      outline-offset: 2px;
+    }
+    /* 页面预置同名 style 标记中的无关规则（紫色点线）：扩展不得误删样式节点 */
+    .preset-marker {
+      outline: 4px dotted purple !important;
+      outline-offset: 2px;
+    }
+    #sidebar-wrap {
+      width: 400px;
+      flex-shrink: 0;
+      background: #fff;
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    #sidebar-wrap h2 { font-size: 13px; color: #57606a; margin: 0; padding: 8px 12px; background: #f6f8fa; border-bottom: 1px solid #d0d7de; }
+    #sidebar-frame { width: 100%; height: 720px; border: 0; display: block; background: #fff; }
+  </style>
+</head>
+<body>
+  <h1>Input Highlighter 扩展 E2E 联调测试</h1>
+  <p class="hint">
+    本页加载<strong>真实构建产物</strong>（<code>dist/scripts/background.js</code>、<code>dist/scripts/content.js</code>、
+    <code>dist/index.html</code> 侧边栏 bundle），通过 chrome API shim 模拟完整扩展运行时：background 多 frame 聚合、
+    content script 注入/重试、侧边栏真实交互。覆盖：部分 frame 失败警告与重试恢复、高亮开启后新建 open Shadow DOM 的
+    识别与清除、动态 DOM、受限页面、反复开关无重复无残留，以及<strong>页面预置同名 class / 属性 / style
+    在高亮与清除时均不被误伤</strong>（双锚定选择器 + 所有权簿记）。
+    用法：<code>cd frontend-admin &amp;&amp; npm run build &amp;&amp; python3 -m http.server 8124</code>，
+    访问 <code>http://localhost:8124/e2e-test.html?harness=1</code>。
+  </p>
+  <div id="harness-banner" class="pending">正在初始化扩展运行时…</div>
+
+  <div id="layout">
+    <div id="page-area">
+      <h2>模拟网页（top frame = frameId 0）</h2>
+      <input data-e2e="top-a" placeholder="顶层输入框">
+      <input type="password" data-e2e="top-pwd" value="secret123" placeholder="密码框">
+      <input class="orig-green" style="border:2px dashed green" data-e2e="top-green" placeholder="自带绿色虚线边框">
+
+      <h2>预置同名标记回归区（页面自带，扩展不得误伤）</h2>
+      <!-- 页面预置同名 class：输入框扩展补打属性后高亮（红），清除后恢复绿色虚线；
+           普通 div 永不被标记，始终绿色 -->
+      <input id="preset-class-input" class="input-highlighter-marked" placeholder="预置同名 class 输入框（页面绿虚线）">
+      <div id="preset-class-div" class="input-highlighter-marked preset-div">
+        预置同名 class 的普通 div（非输入框，任何时候都不应变红）
+      </div>
+      <!-- 页面预置同名属性（带值）：扩展补打 class 高亮但不得改写属性值，清除后 class 移除、属性值保留 -->
+      <input id="preset-attr-input" data-input-highlighter="page-preset-value" placeholder="预置同名属性输入框（值须保留）">
+      <div id="preset-attr-div" data-input-highlighter="page-div" class="preset-div">
+        预置同名属性的普通 div（属性值 page-div 必须保留）
+      </div>
+      <!-- 页面预置同名 style 节点：扩展只允许删除自己注入的 <style>，这个必须原样保留 -->
+      <style id="preset-style" data-input-highlighter-style="">
+        /* 页面自带的同名样式标记节点，扩展清除后必须仍存在 */
+      </style>
+      <div id="preset-style-target" class="preset-marker preset-div">
+        页面预置 &lt;style data-input-highlighter-style&gt; 标记目标（紫色点线，清除后必须保留）
+      </div>
+
+      <h2>frame 1（同源 iframe，含密码框/禁用框）</h2>
+      <iframe id="frame1" title="frame1"></iframe>
+      <h2>frame 2（同源 iframe，含 Shadow DOM）</h2>
+      <iframe id="frame2" title="frame2"></iframe>
+      <h2>frame 3（模拟跨域/无权限：首次注入失败，重试时恢复）</h2>
+      <iframe id="frame3" title="frame3"></iframe>
+    </div>
+    <div id="sidebar-wrap">
+      <h2>真实侧边栏（dist 构建产物）</h2>
+      <iframe id="sidebar-frame" title="sidebar"></iframe>
+    </div>
+  </div>
+
+<script>
+'use strict'
+
+/* ============================================================
+ * 1. 模拟 frame 内容
+ * ============================================================ */
+var FRAME1_HTML =
+  '<!DOCTYPE html><html><body>' +
+  '<input data-e2e="f1-a" placeholder="frame1 输入框A">' +
+  '<input data-e2e="f1-b" placeholder="frame1 输入框B">' +
+  '<input type="password" data-e2e="f1-pwd" value="secret123" placeholder="frame1 密码框">' +
+  '<input disabled data-e2e="f1-disabled" placeholder="frame1 禁用输入框">' +
+  '</body></html>'
+
+var FRAME2_HTML =
+  '<!DOCTYPE html><html><body>' +
+  '<textarea data-e2e="f2-ta" placeholder="frame2 文本域"></textarea>' +
+  '<div id="f2-existing-host"></div>' +
+  '<div id="f2-late-host"></div>' +
+  '<script>' +
+  '(function(){' +
+  '  var h = document.getElementById("f2-existing-host");' +
+  '  var sr = h.attachShadow({mode:"open"});' +
+  '  var inp = document.createElement("input");' +
+  '  inp.placeholder = "已存在Shadow输入框";' +
+  '  sr.appendChild(inp);' +
+  '})();' +
+  '<\/script>' +
+  '</body></html>'
+
+var FRAME3_HTML =
+  '<!DOCTYPE html><html><body>' +
+  '<input data-e2e="f3-a" placeholder="frame3 输入框A">' +
+  '<input data-e2e="f3-b" placeholder="frame3 输入框B">' +
+  '</body></html>'
+
+/* ============================================================
+ * 2. 扩展运行时状态
+ * ============================================================ */
+var TAB_ID = 1
+var tabUrl = location.href
+var bgListeners = []            // background 的 onMessage 监听器
+var frameListeners = new Map()  // frameId -> [listener]
+var jsErrors = []
+var lastAggregated = null
+var injectAttempts3 = 0
+var contentCode = ''
+
+var frameInfos = [
+  { frameId: 0, win: window, elId: null },
+  { frameId: 1, win: null, elId: 'frame1' },
+  { frameId: 2, win: null, elId: 'frame2' },
+  { frameId: 3, win: null, elId: 'frame3' }
+]
+
+function recordError(scope, e) {
+  var msg = e && e.message ? e.message : String(e)
+  jsErrors.push({ scope: scope, msg: msg })
+  console.error('[e2e][' + scope + ']', msg)
+}
+
+function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms) }) }
+
+async function waitFor(fn, timeout, interval) {
+  timeout = timeout || 10000
+  interval = interval || 100
+  var start = Date.now()
+  var lastErr = ''
+  while (Date.now() - start < timeout) {
+    try {
+      var v = fn()
+      if (v) return v
+    } catch (e) { lastErr = e.message }
+    await sleep(interval)
+  }
+  throw new Error('waitFor 超时 (' + timeout + 'ms) ' + lastErr)
+}
+
+/* ============================================================
+ * 3. chrome API shim
+ * ============================================================ */
+
+// content script 环境用的 shim（每个 frame 一个）
+function createContentShim(frameId) {
+  return {
+    runtime: {
+      onMessage: {
+        addListener: function (fn) {
+          if (!frameListeners.has(frameId)) frameListeners.set(frameId, [])
+          frameListeners.get(frameId).push(fn)
+        },
+        removeListener: function (fn) {
+          var arr = frameListeners.get(frameId)
+          if (arr) {
+            var i = arr.indexOf(fn)
+            if (i >= 0) arr.splice(i, 1)
+          }
+        },
+        hasListener: function () { return false }
+      },
+      getURL: function (p) { return '/dist/' + String(p).replace(/^\//, '') }
+    }
+  }
+}
+
+// 消息分发到某个 frame 的 content script
+function dispatchToFrame(frameId, msg) {
+  return new Promise(function (resolve, reject) {
+    setTimeout(function () {
+      var list = frameListeners.get(frameId)
+      if (!list || list.length === 0) {
+        reject(new Error('Could not establish connection. Receiving end does not exist.'))
+        return
+      }
+      var responded = false
+      var sendResponse = function (resp) {
+        if (!responded) { responded = true; resolve(resp) }
+      }
+      var keep = false
+      try {
+        for (var i = 0; i < list.length; i++) {
+          if (list[i](msg, { tab: { id: TAB_ID }, frameId: frameId }, sendResponse) === true) {
+            keep = true
+          }
+        }
+      } catch (e) { reject(e); return }
+      if (!responded && !keep) reject(new Error('frame ' + frameId + ' 无响应'))
+    }, 0)
+  })
+}
+
+// 消息分发到 background（侧边栏 / popup 入口 / 直连都走这里）
+function dispatchToBackground(msg, cb) {
+  var responded = false
+  var sendResponse = function (resp) {
+    if (responded) return
+    responded = true
+    // 统一捕获 content script 聚合响应（侧边栏发起的 highlight/clear 也经过这里）
+    try {
+      if (msg && msg.action === 'sendToContentScript' && resp && resp.response) {
+        lastAggregated = resp.response
+      }
+    } catch (e) {}
+    try { cb && cb(resp) } catch (e) { recordError('bg-cb', e) }
+  }
+  setTimeout(function () {
+    for (var i = 0; i < bgListeners.length; i++) {
+      try {
+        var keep = bgListeners[i](msg, { tab: { id: TAB_ID }, url: tabUrl }, sendResponse)
+        if (keep === true) return // 异步响应
+      } catch (e) {
+        recordError('bg-listener', e)
+        if (!responded) sendResponse({ success: false, error: String(e && e.message || e) })
+        return
+      }
+    }
+  }, 0)
+}
+
+function bgSend(msg) {
+  return new Promise(function (resolve) {
+    dispatchToBackground(msg, function (resp) {
+      resolve(resp)
+    })
+  })
+}
+
+// background 环境（service worker 模拟）的 chrome shim
+window.chrome = {
+  runtime: {
+    onInstalled: { addListener: function () {}, removeListener: function () {} },
+    onMessage: {
+      addListener: function (fn) { bgListeners.push(fn) },
+      removeListener: function () {},
+      hasListener: function () { return false }
+    },
+    lastError: undefined,
+    getURL: function (p) { return '/dist/' + String(p).replace(/^\//, '') }
+  },
+  action: { onClicked: { addListener: function () {}, removeListener: function () {} } },
+  sidePanel: {
+    setPanelBehavior: function () { return Promise.resolve() },
+    open: function () { return Promise.resolve() }
+  },
+  tabs: {
+    query: function () { return Promise.resolve([{ id: TAB_ID, url: tabUrl, active: true }]) },
+    get: function () { return Promise.resolve({ id: TAB_ID, url: tabUrl }) },
+    onActivated: { addListener: function () {}, removeListener: function () {} },
+    onUpdated: { addListener: function () {}, removeListener: function () {} },
+    sendMessage: function (tabId, msg, opts, cb) {
+      var frameId = (opts && opts.frameId) || 0
+      var p = dispatchToFrame(frameId, msg)
+      if (typeof cb === 'function') {
+        p.then(function (r) { cb(r) }, function (e) {
+          window.chrome.runtime.lastError = { message: e.message }
+          try { cb(undefined) } finally {
+            setTimeout(function () { window.chrome.runtime.lastError = undefined }, 0)
+          }
+        })
+      }
+      return p
+    }
+  },
+  webNavigation: {
+    getAllFrames: function () {
+      return Promise.resolve(frameInfos.map(function (f) {
+        return { frameId: f.frameId, url: f.win ? f.win.location.href : 'about:blank' }
+      }))
+    }
+  },
+  scripting: {
+    // 模拟 chrome.scripting.executeScript：
+    // frame 3 第一次注入失败（跨域/无权限），第二次成功（权限恢复/frame 加载完成）
+    executeScript: function (details) {
+      var ids = (details.target && details.target.frameIds) || [0]
+      return (async function () {
+        var out = []
+        for (var i = 0; i < ids.length; i++) {
+          var fid = ids[i]
+          if (fid === 3) {
+            injectAttempts3++
+            if (injectAttempts3 === 1) {
+              throw new Error('Cannot access contents of the page. Extension manifest must request permission to access the respective host.')
+            }
+            injectContentIntoFrame(3)
+            out.push({ frameId: 3, result: 'injected' })
+          } else {
+            out.push({ frameId: fid, result: 'noop' })
+          }
+        }
+        return out
+      })()
+    }
+  }
+}
+
+/* ============================================================
+ * 4. content script 注入（真实构建产物）
+ * ============================================================ */
+function injectContentIntoFrame(fid) {
+  var info = frameInfos[fid]
+  var win = info && info.win
+  if (!win) return false
+  if (win.__edgeInputHighlighterLoaded__) return true // 防重复注入守卫
+  try {
+    // 真实扩展中 content script 运行在「隔离世界」，与页面 / background 互不共享 JS 环境。
+    // 这里通过函数参数把独立 chrome shim 传入 content.js（函数体内 chrome 指向参数），
+    // 绝不写入 win.chrome —— frame 0 与 background 共享顶层 window，写入会冲掉
+    // background 依赖的 chrome.tabs / scripting / webNavigation。
+    var shim = createContentShim(fid)
+    var fn = new win.Function('chrome', contentCode)
+    fn(shim)
+    return true
+  } catch (e) {
+    recordError('inject-frame-' + fid, e)
+    return false
+  }
+}
+
+/* ============================================================
+ * 5. DOM 遍历辅助（穿透 shadow root 统计）
+ * ============================================================ */
+function collectRoots(root, acc) {
+  acc.add(root)
+  try {
+    root.querySelectorAll('*').forEach(function (el) {
+      var sr = null
+      try { sr = el.shadowRoot } catch (e) { sr = null }
+      if (sr && !acc.has(sr)) collectRoots(sr, acc)
+    })
+  } catch (e) {}
+}
+function allRoots(win) {
+  var acc = new Set()
+  try { collectRoots(win.document, acc) } catch (e) {}
+  return acc
+}
+function countBySelector(win, selector) {
+  var n = 0
+  allRoots(win).forEach(function (r) {
+    try { n += r.querySelectorAll(selector).length } catch (e) {}
+  })
+  return n
+}
+// 双锚定选择器：只有「扩展属性 + 扩展 class」同时存在的元素才是本扩展标记的元素。
+// 页面预置同名属性 / 同名 class 的元素不会被计入（所有权簿记回归验证的关键）。
+var EXT_MARK_SELECTOR = '[data-input-highlighter].input-highlighter-marked'
+function countMarked(win) { return countBySelector(win, EXT_MARK_SELECTOR) }
+function countStyleNodes(win) { return countBySelector(win, 'style[data-input-highlighter-style]') }
+function countMarkClass(win) { return countBySelector(win, '.input-highlighter-marked') }
+
+var RED = 'rgb(255, 59, 48)'
+var GREEN = 'rgb(0, 128, 0)'
+var PURPLE = 'rgb(128, 0, 128)'
+
+// 采集顶层 frame 预置同名标记区域的完整状态（高亮期 / 清除后各调用一次对比）
+function presetState(win) {
+  var d = win.document
+  function q(id) { return d.getElementById(id) }
+  function info(id) {
+    var el = q(id)
+    var cs = win.getComputedStyle(el)
+    return {
+      cls: el.classList.contains('input-highlighter-marked'),
+      attr: el.hasAttribute('data-input-highlighter'),
+      attrValue: el.getAttribute('data-input-highlighter'),
+      outlineColor: cs.outlineColor,
+      outlineStyle: cs.outlineStyle
+    }
+  }
+  return {
+    classInput: info('preset-class-input'),
+    classDiv: info('preset-class-div'),
+    attrInput: info('preset-attr-input'),
+    attrDiv: info('preset-attr-div'),
+    styleTarget: info('preset-style-target'),
+    presetStyleExists: !!q('preset-style'),
+    styleNodesTotal: d.querySelectorAll('style[data-input-highlighter-style]').length
+  }
+}
+
+function attachWinErrorListeners(win, scope) {
+  win.addEventListener('error', function (e) { recordError(scope, e.message || (e.error && e.error.message) || e) })
+  win.addEventListener('unhandledrejection', function (e) {
+    recordError(scope + ':rejection', (e.reason && e.reason.message) || e.reason)
+  })
+}
+
+/* ============================================================
+ * 6. 真实侧边栏（dist/index.html）通过 blob 加载，注入 shim
+ * ============================================================ */
+var SIDEBAR_SHIM =
+  '<script>' +
+  'window.chrome = {' +
+  '  runtime: {' +
+  '    sendMessage: function(msg, cb){ window.parent.__e2e.dispatchToBackground(msg, cb); },' +
+  '    onMessage: { addListener: function(){}, removeListener: function(){} },' +
+  '    lastError: undefined,' +
+  '    getURL: function(p){ return window.parent.location.origin + "/dist/" + String(p).replace(/^\\//, ""); }' +
+  '  },' +
+  '  tabs: {' +
+  '    query: function(){ return Promise.resolve([window.parent.__e2e.getTab()]); },' +
+  '    onActivated: { addListener: function(){}, removeListener: function(){} },' +
+  '    onUpdated: { addListener: function(){}, removeListener: function(){} }' +
+  '  }' +
+  '};' +
+  '<\/script>'
+
+async function setupSidebar() {
+  var res = await fetch('/dist/index.html')
+  var html = await res.text()
+  // blob 文档的 baseURI 是 blob: URL，绝对路径 "/assets/.." 解析不可靠；
+  // 统一改写为 location.origin 全限定 http URL，确保从静态服务器加载真实产物
+  var ORIGIN = location.origin
+  html = html
+    .replace(/src="\/assets\//g, 'src="' + ORIGIN + '/dist/assets/')
+    .replace(/href="\/assets\//g, 'href="' + ORIGIN + '/dist/assets/')
+    .replace(/href="\/icons\//g, 'href="' + ORIGIN + '/dist/icons/')
+    .replace('<head>', '<head>' + SIDEBAR_SHIM)
+  var blob = new Blob([html], { type: 'text/html' })
+  var url = URL.createObjectURL(blob)
+  var sf = document.getElementById('sidebar-frame')
+  await new Promise(function (resolve) {
+    sf.addEventListener('load', resolve, { once: true })
+    sf.src = url
+  })
+  attachWinErrorListeners(sf.contentWindow, 'sidebar')
+}
+
+function sdoc() {
+  var sf = document.getElementById('sidebar-frame')
+  return sf && sf.contentDocument
+}
+
+/* ============================================================
+ * 7. 联调测试流程
+ * ============================================================ */
+function renderBanner(checks, fatal) {
+  var banner = document.getElementById('harness-banner')
+  if (fatal) {
+    banner.className = 'fail'
+    banner.textContent = '初始化失败：' + fatal
+    return
+  }
+  var passed = checks.filter(function (c) { return c.ok }).length
+  var failed = checks.length - passed
+  banner.className = failed === 0 ? 'pass' : 'fail'
+  var html = ''
+  if (failed === 0) {
+    html += '✅ 全部通过 ' + checks.length + ' 项联调检查'
+  } else {
+    html += '❌ ' + failed + ' 项失败 / ' + checks.length + ' 项检查'
+  }
+  html += '<div class="detail">'
+  checks.forEach(function (c) {
+    html += '<div class="' + (c.ok ? 'ok' : 'bad') + '">' +
+      (c.ok ? '✓ ' : '✗ ') + c.name +
+      (c.extra ? '  →  ' + c.extra : '') + '</div>'
+  })
+  html += '</div>'
+  banner.innerHTML = html
+}
+
+async function runHarness() {
+  var checks = []
+  function check(name, cond, extra) {
+    checks.push({ name: name, ok: !!cond, extra: extra === undefined || extra === null ? '' : String(extra) })
+    renderBanner(checks)
+  }
+
+  var f0 = window
+  var f1 = frameInfos[1].win
+  var f2 = frameInfos[2].win
+  var f3 = frameInfos[3].win
+
+  try {
+    // 等待侧边栏渲染
+    await waitFor(function () { return sdoc() && sdoc().querySelector('.start-button') })
+    await sleep(600) // 等待挂载时的 getStatus 被动同步完成（不应触发 frame3 注入）
+
+    /* ---------- 1. 首次扫描：frame3 模拟跨域/无权限 ---------- */
+    sdoc().querySelector('.start-button').click()
+    await waitFor(function () {
+      var t = sdoc().querySelector('.status-text')
+      return t && /已标识/.test(t.textContent || '')
+    })
+    await sleep(600)
+
+    var alertEl = sdoc().querySelector('.warning-alert')
+    check('部分 frame 失败时面板显示警告条', !!alertEl)
+    check('警告文案包含失败框架数与重试提示',
+      !!alertEl && /1\s*个框架/.test(alertEl.textContent) && /重试/.test(alertEl.textContent),
+      alertEl ? alertEl.textContent.replace(/\s+/g, ' ').slice(0, 120) : '')
+    check('警告条内存在「重试」按钮', !!sdoc().querySelector('.warning-alert .retry-button'))
+
+    // frame0：3 个普通输入框 + 2 个预置同名标记输入框（class/attr 各一）= 5
+    check('frame0 顶层 5 个输入框已高亮（含 2 个预置同名标记输入框）', countMarked(f0) === 5, '实际=' + countMarked(f0))
+    check('frame1 输入框已高亮（禁用排除，3 个）', countMarked(f1) === 3, '实际=' + countMarked(f1))
+    check('frame2 含初始 open Shadow DOM 输入框（2 个）', countMarked(f2) === 2, '实际=' + countMarked(f2))
+    check('frame3 无 content script，未高亮（0 个）', countMarked(f3) === 0, '实际=' + countMarked(f3))
+    check('聚合响应 framesFailed=1 / framesResponded=3',
+      lastAggregated && lastAggregated.framesFailed === 1 && lastAggregated.framesResponded === 3,
+      lastAggregated ? ('failed=' + lastAggregated.framesFailed + ', responded=' + lastAggregated.framesResponded) : '无响应')
+    check('采集数据不含密码明文 secret123',
+      !JSON.stringify(lastAggregated ? lastAggregated.elements : []).includes('secret123'))
+
+    /* ---------- 1b. 预置同名 class / 属性 / style 回归（高亮期间，双锚定隔离）---------- */
+    var pre = presetState(f0)
+    check('预置同名 class 的 div 未被加扩展属性、仍为页面绿色虚线',
+      pre.classDiv.cls === true && pre.classDiv.attr === false &&
+      pre.classDiv.outlineColor === GREEN && pre.classDiv.outlineStyle === 'dashed',
+      JSON.stringify(pre.classDiv))
+    check('预置同名 class 的输入框：扩展补打属性、高亮红色（双锚定特异性高于页面规则）',
+      pre.classInput.cls === true && pre.classInput.attr === true &&
+      pre.classInput.outlineColor === RED,
+      JSON.stringify(pre.classInput))
+    check('预置同名属性的 div：值 page-div 保留、无 class、无红色轮廓',
+      pre.attrDiv.attrValue === 'page-div' && pre.attrDiv.cls === false &&
+      pre.attrDiv.outlineColor !== RED,
+      JSON.stringify(pre.attrDiv))
+    check('预置同名属性的输入框：原值 page-preset-value 未被改写、补加 class 后高亮红色',
+      pre.attrInput.attr === true && pre.attrInput.attrValue === 'page-preset-value' &&
+      pre.attrInput.cls === true && pre.attrInput.outlineColor === RED,
+      JSON.stringify(pre.attrInput))
+    check('预置同名 <style> 节点存在，顶层共 2 个样式（预置 1 + 扩展注入 1）',
+      pre.presetStyleExists === true && pre.styleNodesTotal === 2,
+      'exists=' + pre.presetStyleExists + ', total=' + pre.styleNodesTotal)
+    check('预置规则目标保持紫色点线（页面自有样式不受扩展影响）',
+      pre.styleTarget.outlineColor === PURPLE && pre.styleTarget.outlineStyle === 'dotted',
+      JSON.stringify(pre.styleTarget))
+
+    /* ---------- 2. 高亮开启后新建 open Shadow DOM（仅轮询可发现） ---------- */
+    // attachShadow 不触发 MutationObserver；shadow 内追加节点也不被 document observer 感知
+    var lateHost = f2.document.getElementById('f2-late-host')
+    var lateSR = lateHost.attachShadow({ mode: 'open' })
+    var lateInput = f2.document.createElement('input')
+    lateInput.placeholder = '后置Shadow输入框'
+    lateSR.appendChild(lateInput)
+    await sleep(1800) // 轮询间隔 1000ms + 余量
+    check('高亮后新建 Shadow DOM 内输入框被轮询发现并高亮',
+      lateInput.hasAttribute('data-input-highlighter'))
+    check('新建 Shadow DOM 内注入了扩展样式表',
+      lateSR.querySelector('style[data-input-highlighter-style]') !== null)
+
+    // 对照组：普通 DOM 动态新增（MutationObserver 快速路径）
+    var dyn = f1.document.createElement('input')
+    dyn.placeholder = '动态新增输入框'
+    f1.document.body.appendChild(dyn)
+    await sleep(700)
+    check('动态新增普通 DOM 输入框被 Observer 高亮',
+      dyn.hasAttribute('data-input-highlighter'))
+
+    /* ---------- 3. 点「重试」：注入恢复，frame3 高亮，警告消失 ---------- */
+    sdoc().querySelector('.warning-alert .retry-button').click()
+    // 注意：handleStart 开始时会「乐观清空」warningMsg，警告条在响应返回前就已消失，
+    // 因此不能以「警告条消失」作为重试完成信号；须等待正向结果：
+    // frame3 注入并高亮（2 个）+ 聚合失败数归零 + 侧边栏徽标刷新为 14。
+    await waitFor(function () {
+      return countMarked(f3) === 2 &&
+        !!lastAggregated && lastAggregated.framesFailed === 0 && lastAggregated.count === 14
+    }, 12000)
+    await waitFor(function () {
+      return (sdoc().querySelector('.count-number') || {}).textContent === '14'
+    }, 5000)
+    await waitFor(function () { return !sdoc().querySelector('.warning-alert') }, 5000)
+    await sleep(300)
+    check('重试后 frame3 注入成功并高亮（2 个）', countMarked(f3) === 2, '实际=' + countMarked(f3))
+    check('重试后警告条消失', !sdoc().querySelector('.warning-alert'))
+    // 全量重扫：top5（3 普通 + 2 预置同名标记）+ f1(3+动态1) + f2(2+后置shadow1) + f3(2) = 14
+    check('重试后聚合计数 = 14（全部 frame + 动态元素 + 预置同名标记输入框）',
+      lastAggregated && lastAggregated.count === 14,
+      lastAggregated ? '实际=' + lastAggregated.count : '无响应')
+    check('重试后 framesFailed=0',
+      lastAggregated && lastAggregated.framesFailed === 0,
+      lastAggregated ? 'failed=' + lastAggregated.framesFailed : '')
+    check('侧边栏计数徽标同步为 14',
+      (sdoc().querySelector('.count-number') || {}).textContent === '14',
+      (sdoc().querySelector('.count-number') || {}).textContent)
+
+    /* ---------- 4. 受限页面：background 友好报错 ---------- */
+    var restricted = [
+      'edge://settings',
+      'chrome://extensions',
+      'about:blank',
+      'https://chromewebstore.google.com/detail/xxx',
+      'data:text/html,<h1>x</h1>'
+    ]
+    for (var ri = 0; ri < restricted.length; ri++) {
+      tabUrl = restricted[ri]
+      var rr = await bgSend({ action: 'sendToContentScript', tabId: TAB_ID, contentMessage: { action: 'highlight' } })
+      check('受限页友好报错：' + restricted[ri],
+        rr.success === false && /内置页|商店页/.test(rr.error || ''),
+        rr.error || '')
+    }
+    tabUrl = location.href
+
+    /* ---------- 5. 清除标识：全 frame / 全 Shadow 无残留 ---------- */
+    sdoc().querySelector('.clear-button').click()
+    await waitFor(function () { return !!sdoc().querySelector('.start-button') }, 10000)
+    await sleep(700)
+
+    var totalMarked = 0, totalStyles = 0, totalMarkClass = 0
+    ;[f0, f1, f2, f3].forEach(function (w) {
+      totalMarked += countMarked(w)
+      totalStyles += countStyleNodes(w)
+      totalMarkClass += countMarkClass(w)
+    })
+    check('清除后所有 frame 无扩展标记残留（双锚定选择器）', totalMarked === 0, '残留=' + totalMarked)
+    // f0 保留页面预置的 1 个同名 <style>；f1/f2/f3（含 Shadow 根）扩展样式必须全部移除
+    check('清除后子 frame / Shadow 根无扩展样式残留',
+      countStyleNodes(f1) + countStyleNodes(f2) + countStyleNodes(f3) === 0,
+      'f1=' + countStyleNodes(f1) + ', f2=' + countStyleNodes(f2) + ', f3=' + countStyleNodes(f3))
+    // 所有权簿记：清除不无条件删同名 class —— 仅剩 2 个页面预置 class 元素
+    check('清除后同名 class 仅保留在 2 个页面预置元素上（扩展未误删）',
+      totalMarkClass === 2 &&
+        f0.document.getElementById('preset-class-input').classList.contains('input-highlighter-marked') &&
+        f0.document.getElementById('preset-class-div').classList.contains('input-highlighter-marked'),
+      '同名 class 总数=' + totalMarkClass)
+
+    /* ---------- 5b. 预置同名 class / 属性 / style 回归（清除后恢复页面原状）---------- */
+    var post = presetState(f0)
+    check('预置 class 输入框：class 保留、扩展属性移除、恢复页面绿色虚线',
+      post.classInput.cls === true && post.classInput.attr === false &&
+      post.classInput.outlineColor === GREEN && post.classInput.outlineStyle === 'dashed',
+      JSON.stringify(post.classInput))
+    check('预置 class 的 div：class 保留、无扩展属性、绿色虚线',
+      post.classDiv.cls === true && post.classDiv.attr === false &&
+      post.classDiv.outlineColor === GREEN,
+      JSON.stringify(post.classDiv))
+    check('预置属性输入框：属性与原值 page-preset-value 保留、扩展 class 移除、无红色轮廓',
+      post.attrInput.attr === true && post.attrInput.attrValue === 'page-preset-value' &&
+      post.attrInput.cls === false && post.attrInput.outlineColor !== RED,
+      JSON.stringify(post.attrInput))
+    check('预置属性 div：属性值 page-div 保留、无扩展 class',
+      post.attrDiv.attrValue === 'page-div' && post.attrDiv.cls === false,
+      JSON.stringify(post.attrDiv))
+    check('预置 <style data-input-highlighter-style> 节点保留，顶层只剩这 1 个同名样式节点',
+      post.presetStyleExists === true && post.styleNodesTotal === 1,
+      'exists=' + post.presetStyleExists + ', total=' + post.styleNodesTotal)
+    check('预置规则目标恢复 / 保持紫色点线',
+      post.styleTarget.outlineColor === PURPLE && post.styleTarget.outlineStyle === 'dotted',
+      JSON.stringify(post.styleTarget))
+
+    var green = f0.document.querySelector('[data-e2e="top-green"]')
+    check('页面原有 class 保留（orig-green）', green.classList.contains('orig-green'))
+    check('页面原有内联样式保留（dashed green）',
+      /dashed/.test(green.getAttribute('style') || '') && /green/.test(green.getAttribute('style') || ''),
+      green.getAttribute('style'))
+    check('清除后侧边栏回到空闲态',
+      /等待操作/.test((sdoc().querySelector('.status-text') || {}).textContent || ''))
+
+    /* ---------- 6. 反复开关 3 次：不重复、不残留 ---------- */
+    var stable = true
+    var detail = ''
+    for (var i = 0; i < 3; i++) {
+      sdoc().querySelector('.start-button').click()
+      await waitFor(function () {
+        var t = sdoc().querySelector('.status-text')
+        return t && /已标识/.test(t.textContent || '')
+      })
+      await sleep(500)
+      var n = 0
+      ;[f0, f1, f2, f3].forEach(function (w) { n += countMarked(w) })
+      if (n !== 14) { stable = false; detail = '第' + (i + 1) + '次扫描计数=' + n }
+
+      sdoc().querySelector('.clear-button').click()
+      await waitFor(function () { return !!sdoc().querySelector('.start-button') })
+      await sleep(400)
+      var z = 0
+      ;[f0, f1, f2, f3].forEach(function (w) { z += countMarked(w) })
+      z += countStyleNodes(f1) + countStyleNodes(f2) + countStyleNodes(f3)
+      z += Math.max(0, countStyleNodes(f0) - 1) // f0 恒保留页面预置 <style>（1 个）
+      if (z !== 0) { stable = false; detail = '第' + (i + 1) + '次清除残留=' + z }
+    }
+    check('反复开关 3 次：扫描恒为 14、清除恒为 0（预置内容不受影响）', stable, detail)
+
+    /* ---------- 7. 全程无未捕获错误 ---------- */
+    check('全程无未捕获 JS 错误',
+      jsErrors.length === 0,
+      jsErrors.map(function (e) { return e.scope + ':' + e.msg }).join('; '))
+
+  } catch (e) {
+    recordError('harness', e)
+    check('测试流程异常中断: ' + e.message, false, e.stack)
+  }
+
+  window.__e2eResult = {
+    done: true,
+    passed: checks.every(function (c) { return c.ok }),
+    total: checks.length,
+    checks: checks
+  }
+  renderBanner(checks)
+}
+
+/* ============================================================
+ * 8. 初始化
+ * ============================================================ */
+window.__e2e = {
+  dispatchToBackground: dispatchToBackground,
+  getTab: function () { return { id: TAB_ID, url: tabUrl, active: true, currentWindow: true } },
+  getResult: function () { return window.__e2eResult }
+}
+
+async function init() {
+  try {
+    // 设置 iframe 内容
+    document.getElementById('frame1').srcdoc = FRAME1_HTML
+    document.getElementById('frame2').srcdoc = FRAME2_HTML
+    document.getElementById('frame3').srcdoc = FRAME3_HTML
+    await sleep(100)
+    await Promise.all(['frame1', 'frame2', 'frame3'].map(function (id) {
+      return new Promise(function (resolve) {
+        var el = document.getElementById(id)
+        if (el.contentDocument && el.contentDocument.readyState === 'complete') return resolve()
+        el.addEventListener('load', function () { resolve() }, { once: true })
+      })
+    }))
+    frameInfos[1].win = document.getElementById('frame1').contentWindow
+    frameInfos[2].win = document.getElementById('frame2').contentWindow
+    frameInfos[3].win = document.getElementById('frame3').contentWindow
+
+    attachWinErrorListeners(window, 'top-frame')
+    attachWinErrorListeners(frameInfos[1].win, 'frame1')
+    attachWinErrorListeners(frameInfos[2].win, 'frame2')
+    attachWinErrorListeners(frameInfos[3].win, 'frame3')
+
+    // 加载真实构建产物
+    contentCode = await (await fetch('/dist/scripts/content.js')).text()
+    var bgCode = await (await fetch('/dist/scripts/background.js')).text()
+
+    // 启动 background（真实产物）
+    // eslint-disable-next-line no-new-func
+    new Function(bgCode)()
+
+    // frame 0/1/2 声明式注入 content script（真实产物）；frame 3 故意不注入
+    injectContentIntoFrame(0)
+    injectContentIntoFrame(1)
+    injectContentIntoFrame(2)
+
+    // 加载真实侧边栏
+    await setupSidebar()
+
+    document.getElementById('harness-banner').className = 'pending'
+    document.getElementById('harness-banner').textContent = '扩展运行时就绪，等待运行…'
+
+    if (location.search.indexOf('harness=1') !== -1) {
+      setTimeout(runHarness, 200)
+    }
+  } catch (e) {
+    recordError('init', e)
+    renderBanner(null, e.message + '\n' + (e.stack || ''))
+  }
+}
+
+init()
+</script>
+</body>
+</html>

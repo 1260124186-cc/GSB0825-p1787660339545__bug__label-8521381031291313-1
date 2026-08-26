@@ -59,7 +59,7 @@
           type="primary"
           size="large"
           :loading="status === 'scanning'"
-          :disabled="status === 'scanning'"
+          :disabled="busy"
           class="action-button start-button"
           @click="handleStart"
         >
@@ -71,6 +71,7 @@
           v-else
           type="danger"
           size="large"
+          :disabled="busy"
           class="action-button clear-button"
           @click="handleClear"
         >
@@ -78,6 +79,29 @@
           <span>清除标识</span>
         </el-button>
       </section>
+
+      <!-- 部分 frame 失败警告（跨域 iframe / 无权限等），可重试 -->
+      <el-alert
+        v-if="warningMsg"
+        class="warning-alert animate-fadeIn"
+        type="warning"
+        :closable="false"
+        show-icon
+      >
+        <div class="warning-body">
+          <span class="warning-text">{{ warningMsg }}</span>
+          <el-button
+            size="small"
+            type="warning"
+            plain
+            :loading="busy"
+            class="retry-button"
+            @click="handleRetry"
+          >
+            重试
+          </el-button>
+        </div>
+      </el-alert>
 
       <!-- 扫描结果详情 -->
       <section v-if="scanResult && scanResult.elements.length > 0" class="result-section animate-slideInUp">
@@ -114,7 +138,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
   Search,
@@ -128,13 +152,19 @@ import {
   RefreshRight,
   List
 } from '@element-plus/icons-vue'
-import type { HighlightStatus, ScanResult, InputElementInfo } from '@/types'
+import type { HighlightStatus, ScanResult, HighlightResponse } from '@/types'
 import { getCurrentTab, sendMessageToContentScript } from '@/utils/chrome-api'
 
 // 状态管理
 const status = ref<HighlightStatus>('idle')
 const inputCount = ref(0)
 const scanResult = ref<ScanResult | null>(null)
+// 请求进行中标记，防止重复点击 / 并发消息
+const busy = ref(false)
+// 部分 frame 失败警告（跨域 iframe / 无权限 / 注入失败）
+const warningMsg = ref('')
+// 警告对应的重试操作
+const retryKind = ref<'highlight' | 'clear' | null>(null)
 
 // 计算属性
 const statusClass = computed(() => ({
@@ -154,10 +184,43 @@ const statusText = computed(() => {
   return statusMap[status.value] || '未知状态'
 })
 
+// 重置为空闲状态
+const resetToIdle = () => {
+  status.value = 'idle'
+  inputCount.value = 0
+  scanResult.value = null
+  warningMsg.value = ''
+  retryKind.value = null
+}
+
+// 处理聚合响应中的部分 frame 失败警告
+const applyWarning = (response: HighlightResponse, kind: 'highlight' | 'clear') => {
+  if (response.warning) {
+    warningMsg.value = response.warning
+    retryKind.value = kind
+  } else {
+    warningMsg.value = ''
+    retryKind.value = null
+  }
+}
+
+// 警告条「重试」按钮：重新执行上次失败的操作
+const handleRetry = () => {
+  if (busy.value) return
+  if (retryKind.value === 'clear') {
+    handleClear()
+  } else {
+    handleStart()
+  }
+}
+
 // 开始扫描
 const handleStart = async () => {
+  if (busy.value) return
   try {
+    busy.value = true
     status.value = 'scanning'
+    warningMsg.value = ''
 
     // 获取当前活动标签页
     const tab = await getCurrentTab()
@@ -166,36 +229,41 @@ const handleStart = async () => {
       throw new Error('无法获取当前标签页ID')
     }
 
-    // 向content script发送消息
-    const response = await sendMessageToContentScript<{
-      success: boolean
-      count?: number
-      elements?: InputElementInfo[]
-      error?: string
-    }>(tab.id, { action: 'highlight' })
+    // 向content script发送消息（background 会分发到所有 frame 并聚合结果）
+    const response = await sendMessageToContentScript<HighlightResponse>(tab.id, {
+      action: 'highlight'
+    })
 
     if (response && response.success) {
       status.value = 'highlighted'
       inputCount.value = response.count || 0
 
-      if (response.elements) {
+      if (response.elements && response.elements.length > 0) {
         scanResult.value = {
           total: response.count || 0,
           elements: response.elements,
           timestamp: Date.now()
         }
+      } else {
+        scanResult.value = null
       }
 
+      applyWarning(response, 'highlight')
+
       ElMessage({
-        message: `成功标识 ${response.count} 个输入框元素`,
-        type: 'success',
-        duration: 3000
+        message: response.warning
+          ? `已标识 ${response.count} 个输入框，但 ${response.framesFailed ?? 0} 个框架失败`
+          : `成功标识 ${response.count} 个输入框元素`,
+        type: response.warning ? 'warning' : 'success',
+        duration: response.warning ? 5000 : 3000
       })
     } else {
       throw new Error(response?.error || '扫描失败')
     }
   } catch (error) {
     status.value = 'error'
+    warningMsg.value = ''
+    retryKind.value = null
     console.error('Highlight error:', error)
 
     ElMessage({
@@ -206,14 +274,22 @@ const handleStart = async () => {
 
     // 3秒后恢复idle状态
     setTimeout(() => {
-      status.value = 'idle'
+      if (status.value === 'error') {
+        resetToIdle()
+      }
     }, 3000)
+  } finally {
+    busy.value = false
   }
 }
 
 // 清除标识
 const handleClear = async () => {
+  if (busy.value) return
   try {
+    busy.value = true
+    warningMsg.value = ''
+
     // 获取当前活动标签页
     const tab = await getCurrentTab()
 
@@ -222,22 +298,29 @@ const handleClear = async () => {
     }
 
     // 向content script发送消息
-    const response = await sendMessageToContentScript<{
-      success: boolean
-      count?: number
-      error?: string
-    }>(tab.id, { action: 'clear' })
+    const response = await sendMessageToContentScript<HighlightResponse>(tab.id, {
+      action: 'clear'
+    })
 
     if (response && response.success) {
-      status.value = 'idle'
-      inputCount.value = 0
-      scanResult.value = null
+      if (response.warning) {
+        // 部分 frame 清除失败（跨域/无权限）：这些 frame 可能仍有高亮，
+        // 保持「已标识」状态并显示警告，引导用户重试
+        applyWarning(response, 'clear')
+        ElMessage({
+          message: '部分框架清除失败，可点击重试',
+          type: 'warning',
+          duration: 4000
+        })
+      } else {
+        resetToIdle()
 
-      ElMessage({
-        message: '已清除所有标识',
-        type: 'info',
-        duration: 2000
-      })
+        ElMessage({
+          message: '已清除所有标识',
+          type: 'info',
+          duration: 2000
+        })
+      }
     } else {
       throw new Error(response?.error || '清除失败')
     }
@@ -248,8 +331,76 @@ const handleClear = async () => {
       type: 'error',
       duration: 3000
     })
+  } finally {
+    busy.value = false
   }
 }
+
+// 被动同步当前标签页的高亮状态（面板打开 / 切换标签页 / 页面刷新后）
+// 只读状态，失败时静默回到空闲态，不打扰用户
+const syncStatus = async () => {
+  if (busy.value) return
+  try {
+    const tab = await getCurrentTab()
+    if (!tab.id) return
+
+    const response = await sendMessageToContentScript<{
+      success: boolean
+      isHighlighted?: boolean
+      count?: number
+      error?: string
+    }>(tab.id, { action: 'getStatus' })
+
+    if (response && response.success && response.isHighlighted) {
+      status.value = 'highlighted'
+      inputCount.value = response.count || 0
+      // 状态同步时拿不到元素明细，清空旧明细，避免展示错误信息
+      scanResult.value = null
+      // 被动同步不保留上次操作的警告（用户可重新扫描获得最新状态）
+      warningMsg.value = ''
+      retryKind.value = null
+    } else {
+      resetToIdle()
+    }
+  } catch {
+    // 受限页面 / 脚本未注入等情况：静默回到空闲态
+    resetToIdle()
+  }
+}
+
+// 切换标签页时同步状态
+const handleTabActivated = () => {
+  syncStatus()
+}
+
+// 标签页刷新 / 跳转完成后同步状态（content script 重新注入，高亮已重置）
+const handleTabUpdated = (
+  _tabId: number,
+  changeInfo: { status?: string }
+) => {
+  if (changeInfo.status === 'complete') {
+    syncStatus()
+  }
+}
+
+onMounted(() => {
+  syncStatus()
+  try {
+    chrome.tabs?.onActivated.addListener(handleTabActivated)
+    chrome.tabs?.onUpdated.addListener(handleTabUpdated)
+  } catch {
+    // 非扩展环境下忽略
+  }
+})
+
+onUnmounted(() => {
+  try {
+    chrome.tabs?.onActivated.removeListener(handleTabActivated)
+    chrome.tabs?.onUpdated.removeListener(handleTabUpdated)
+  } catch {
+    // 忽略
+  }
+})
 </script>
 
 <style scoped lang="scss">
@@ -525,6 +676,30 @@ const handleClear = async () => {
       background: linear-gradient(135deg, #ff8e8e 0%, #ff6b6b 100%);
       box-shadow: 0 6px 30px rgba(255, 107, 107, 0.5);
       transform: translateY(-2px);
+    }
+  }
+}
+
+// 部分 frame 失败警告条
+.warning-alert {
+  :deep(.el-alert__content) {
+    width: 100%;
+  }
+
+  .warning-body {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+
+    .warning-text {
+      flex: 1;
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--text-secondary);
+    }
+
+    .retry-button {
+      flex-shrink: 0;
     }
   }
 }

@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>Input Highlighter 手工验证页</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", sans-serif; margin: 24px; color: #222; line-height: 1.6; }
+  h1 { font-size: 20px; }
+  h2 { font-size: 15px; margin-top: 28px; border-left: 4px solid #1a73e8; padding-left: 8px; }
+  section { background: #f7f9fc; border: 1px solid #dde3ec; border-radius: 8px; padding: 12px 16px; margin: 12px 0; }
+  label { display: inline-block; margin: 4px 12px 4px 0; font-size: 13px; }
+  .row { margin: 6px 0; }
+  button { padding: 6px 14px; margin: 4px 6px 4px 0; border: 1px solid #1a73e8; background: #fff; color: #1a73e8; border-radius: 6px; cursor: pointer; }
+  button:hover { background: #e8f0fe; }
+  #console { background: #1e1e1e; color: #d4d4d4; font-family: ui-monospace, Menlo, monospace; font-size: 12px; padding: 12px; border-radius: 8px; white-space: pre-wrap; min-height: 120px; }
+  .pass { color: #6a9955; }
+  .fail { color: #f44747; }
+  .info { color: #569cd6; }
+  /* 用于验证「清除后页面原有样式不受影响」 */
+  .page-own-style { border: 3px dashed green !important; box-shadow: 0 0 12px rgba(0,128,0,0.4) !important; background: #eaffea; }
+  .hidden-css { display: none; }
+  .invisible-css { visibility: hidden; }
+  .zero-size { width: 0; height: 0; border: 0; padding: 0; position: absolute; }
+  .ce-box { min-height: 32px; border: 1px solid #aaa; padding: 4px 8px; border-radius: 4px; background: #fff; max-width: 320px; }
+  .view { display: none; }
+  .view.active { display: block; }
+</style>
+</head>
+<body>
+
+<h1>Input Highlighter 手工验证页</h1>
+<p>
+  使用方式：在本目录启动任意静态服务器（如 <code>python3 -m http.server 8000</code>），
+  打开 <code>http://localhost:8000/manual-test.html</code>，然后用扩展侧边栏「开始扫描 / 清除标识」，
+  再点本页下方的【运行自检】查看结果。
+</p>
+
+<section>
+  <strong>自检控制台</strong>
+  <div class="row">
+    <button onclick="runSelfCheck()">运行自检（高亮开启时）</button>
+    <button onclick="runClearCheck()">运行自检（清除后应无残留）</button>
+    <button onclick="location.reload()">刷新页面</button>
+  </div>
+  <div id="console"></div>
+</section>
+
+<h2>1. 正常输入框（应高亮）</h2>
+<section>
+  <div class="row">
+    <label>文本 <input data-expect="1" type="text" placeholder="用户名" /></label>
+    <label>密码 <input data-expect="1" type="password" placeholder="密码" value="secret123" /></label>
+    <label>邮箱 <input data-expect="1" type="email" placeholder="a@b.com" /></label>
+    <label>数字 <input data-expect="1" type="number" /></label>
+    <label>搜索 <input data-expect="1" type="search" /></label>
+    <label>日期 <input data-expect="1" type="date" /></label>
+    <label><input data-expect="1" type="checkbox" /> 复选</label>
+    <label><input data-expect="1" type="radio" name="r" /> 单选</label>
+    <label>文件 <input data-expect="1" type="file" /></label>
+  </div>
+  <div class="row">
+    <label>多行<br/><textarea data-expect="1" rows="2" cols="30" placeholder="留言"></textarea></label>
+    <label>下拉
+      <select data-expect="1">
+        <option>选项 A</option><option>选项 B</option>
+      </select>
+    </label>
+  </div>
+</section>
+
+<h2>2. 应排除的元素（不应高亮）</h2>
+<section>
+  <div class="row">
+    <input data-expect="0" type="hidden" />
+    <input data-expect="0" type="submit" value="提交按钮" />
+    <input data-expect="0" type="button" value="普通按钮" />
+    <input data-expect="0" type="reset" value="重置" />
+    <input data-expect="0" type="image" alt="图片按钮" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" />
+  </div>
+  <div class="row">
+    <label>禁用 <input data-expect="0" type="text" disabled /></label>
+    <label>只读 <input data-expect="0" type="text" readonly value="只读内容" /></label>
+    <label>aria禁用 <input data-expect="0" type="text" aria-disabled="true" /></label>
+    <label>aria只读 <input data-expect="0" type="text" aria-readonly="true" /></label>
+    <label>hidden属性 <input data-expect="0" type="text" hidden /></label>
+    <label>aria-hidden <input data-expect="0" type="text" aria-hidden="true" /></label>
+  </div>
+  <div class="row">
+    <label>display:none <input data-expect="0" class="hidden-css" type="text" /></label>
+    <label>visibility:hidden <input data-expect="0" class="invisible-css" type="text" /></label>
+    <label>零尺寸 <input data-expect="0" class="zero-size" type="text" /></label>
+    <label style="opacity:0">opacity:0 <input data-expect="0" type="text" /></label>
+  </div>
+  <fieldset disabled style="border:1px dashed #999">
+    <legend>disabled fieldset（内部输入应排除）</legend>
+    <label>字段集内输入 <input data-expect="0" type="text" /></label>
+    <label><select data-expect="0"><option>x</option></select></label>
+  </fieldset>
+  <div class="row">
+    <button type="button">原生 button（不在识别范围）</button>
+  </div>
+</section>
+
+<h2>3. contenteditable / ARIA role（应高亮）</h2>
+<section>
+  <div class="row">
+    <div data-expect="1" class="ce-box" contenteditable="true">contenteditable=true，可编辑</div>
+  </div>
+  <div class="row">
+    <div data-expect="1" class="ce-box" contenteditable>contenteditable（空值=true），可编辑</div>
+  </div>
+  <div class="row">
+    <div data-expect="1" class="ce-box" contenteditable="plaintext-only">plaintext-only，可编辑</div>
+  </div>
+  <div class="row">
+    <div data-expect="1" class="ce-box" role="textbox" contenteditable="true">role=textbox</div>
+  </div>
+  <div class="row">
+    <div data-expect="1" class="ce-box" role="searchbox" contenteditable="true">role=searchbox</div>
+  </div>
+  <div class="row">
+    <div data-expect="0" class="ce-box" contenteditable="false">contenteditable=false，不应高亮</div>
+  </div>
+  <div class="row">
+    <div data-expect="0" class="ce-box" role="textbox" aria-disabled="true" contenteditable="true">aria-disabled 的 textbox，不应高亮</div>
+  </div>
+</section>
+
+<h2>4. 动态新增 / 状态切换（高亮开启时操作，应实时变化）</h2>
+<section>
+  <div class="row">
+    <button onclick="addDynamicInput()">1. 延迟 500ms 新增输入框</button>
+    <button onclick="addDynamicInput(true)">2. 立即新增禁用输入框（不应高亮）</button>
+    <button onclick="toggleDynamicDisabled()">3. 切换下方输入框的 disabled</button>
+    <button onclick="toggleDynamicVisible()">4. 切换下方输入框的显示/隐藏</button>
+    <button onclick="removeDynamicInputs()">5. 移除所有动态输入框</button>
+  </div>
+  <div id="dynamic-zone" style="margin-top:8px; padding:8px; border:1px dotted #1a73e8; min-height:40px;">
+    动态区域：
+  </div>
+  <div class="row" style="margin-top:8px">
+    <label>可切换状态输入 <input id="toggle-input" data-expect="1" type="text" placeholder="观察我" /></label>
+  </div>
+</section>
+
+<h2>5. SPA 路由切换（高亮开启时切换视图，新视图输入框应自动高亮）</h2>
+<section>
+  <button onclick="switchView('home')">首页视图</button>
+  <button onclick="switchView('profile')">个人资料视图</button>
+  <div id="view-home" class="view active">
+    <label>首页搜索 <input data-expect="1" data-view="home" type="search" placeholder="搜索..." /></label>
+  </div>
+  <div id="view-profile" class="view">
+    <label>昵称 <input data-expect="1" data-view="profile" type="text" placeholder="昵称" /></label>
+    <label>简介 <textarea data-expect="1" data-view="profile" rows="2" placeholder="简介"></textarea></label>
+  </div>
+</section>
+
+<h2>6. Shadow DOM（open 应高亮，closed 无法访问属预期）</h2>
+<section>
+  <div id="shadow-host-open"></div>
+  <div id="shadow-host-closed"></div>
+</section>
+
+<h2>7. iframe（srcdoc 同源 frame，content script 应独立工作）</h2>
+<section>
+  <iframe id="test-frame" style="width:100%;height:120px;border:1px solid #ccc"
+    srcdoc="<!DOCTYPE html><html><body style='font-family:sans-serif;padding:8px'>
+      <label>iframe 内输入 <input data-expect='1' type='text' placeholder='iframe 输入框' style='padding:4px'/></label>
+      <label>iframe 禁用 <input data-expect='0' type='text' disabled/></label>
+    </body></html>"></iframe>
+</section>
+
+<h2>8. 原有样式保留（清除后绿色虚线边框必须仍在）</h2>
+<section>
+  <input id="style-preserve" data-expect="1" class="page-own-style" type="text"
+    style="border: 3px dashed green; box-shadow: 0 0 12px rgba(0,128,0,0.4); width: 260px; padding: 6px;"
+    placeholder="我自带绿色边框样式" />
+</section>
+
+<script>
+(function () {
+  var logEl = document.getElementById('console');
+  function log(msg, cls) {
+    var span = document.createElement('div');
+    span.className = cls || '';
+    span.textContent = msg;
+    logEl.appendChild(span);
+  }
+  function clearLog() { logEl.innerHTML = ''; }
+
+  var dynamicCount = 0;
+
+  window.addDynamicInput = function (disabled) {
+    setTimeout(function () {
+      var input = document.createElement('input');
+      input.type = 'text';
+      input.placeholder = '动态输入框 #' + (++dynamicCount);
+      input.setAttribute('data-expect', disabled ? '0' : '1');
+      if (disabled) input.disabled = true;
+      input.style.margin = '4px';
+      document.getElementById('dynamic-zone').appendChild(input);
+    }, disabled ? 0 : 500);
+  };
+
+  window.removeDynamicInputs = function () {
+    document.getElementById('dynamic-zone').innerHTML = '动态区域：';
+  };
+
+  window.toggleDynamicDisabled = function () {
+    var el = document.getElementById('toggle-input');
+    el.disabled = !el.disabled;
+    el.setAttribute('data-expect', el.disabled ? '0' : '1');
+  };
+
+  window.toggleDynamicVisible = function () {
+    var el = document.getElementById('toggle-input');
+    if (el.style.display === 'none') {
+      el.style.display = '';
+      el.setAttribute('data-expect', '1');
+    } else {
+      el.style.display = 'none';
+      el.setAttribute('data-expect', '0');
+    }
+  };
+
+  window.switchView = function (name) {
+    document.getElementById('view-home').classList.toggle('active', name === 'home');
+    document.getElementById('view-profile').classList.toggle('active', name === 'profile');
+    history.pushState({ view: name }, '', '#/' + name);
+  };
+
+  // open shadow root，内含输入框
+  var openHost = document.getElementById('shadow-host-open');
+  var openRoot = openHost.attachShadow({ mode: 'open' });
+  openRoot.innerHTML =
+    '<label style="font-size:13px">Open Shadow DOM 输入 ' +
+    '<input data-expect="1" type="text" placeholder="shadow 内输入框" style="padding:4px"/></label>' +
+    '<label style="font-size:13px;display:inline-block;margin-left:12px">Shadow 禁用 ' +
+    '<input data-expect="0" type="text" disabled/></label>';
+
+  // closed shadow root（扩展无法访问，属浏览器安全限制，自检会跳过）
+  var closedHost = document.getElementById('shadow-host-closed');
+  var closedRoot = closedHost.attachShadow({ mode: 'closed' });
+  closedRoot.innerHTML =
+    '<label style="font-size:13px">Closed Shadow DOM（预期无法高亮） ' +
+    '<input type="text" placeholder="closed shadow" style="padding:4px"/></label>';
+
+  var MARK = 'data-input-highlighter';
+  var MARK_CLASS = 'input-highlighter-marked';
+
+  // 遍历 document + open shadow roots 收集所有带 data-expect 的元素
+  function collectExpectEls(root, acc) {
+    root.querySelectorAll('[data-expect]').forEach(function (el) { acc.push(el); });
+    root.querySelectorAll('*').forEach(function (el) {
+      if (el.shadowRoot) collectExpectEls(el.shadowRoot, acc);
+    });
+  }
+
+  function collectMarked(root, acc) {
+    root.querySelectorAll('[' + MARK + ']').forEach(function (el) { acc.push(el); });
+    root.querySelectorAll('*').forEach(function (el) {
+      if (el.shadowRoot) collectMarked(el.shadowRoot, acc);
+    });
+  }
+
+  window.runSelfCheck = function () {
+    clearLog();
+    var expectEls = [];
+    collectExpectEls(document, expectEls);
+
+    // 只统计当前可见视图中的元素
+    var pass = 0, fail = 0;
+    expectEls.forEach(function (el) {
+      // 跳过隐藏视图（SPA 非激活视图）中的元素
+      var viewAttr = el.getAttribute('data-view');
+      if (viewAttr) {
+        var view = document.getElementById('view-' + viewAttr);
+        if (view && !view.classList.contains('active')) return;
+      }
+      var expected = el.getAttribute('data-expect') === '1';
+      var marked = el.hasAttribute(MARK) || el.classList.contains(MARK_CLASS);
+      var desc = el.tagName.toLowerCase() +
+        (el.type ? '[' + el.type + ']' : '') +
+        (el.getAttribute('contenteditable') !== null ? '[contenteditable]' : '') +
+        (el.getAttribute('role') ? '[role=' + el.getAttribute('role') + ']' : '');
+
+      // shadow DOM 中的元素需要检查其所在 root 是否有注入样式
+      var root = el.getRootNode();
+      var hasStyle = root.querySelector && root.querySelector('style[' + 'data-input-highlighter-style]');
+
+      if (expected === marked) {
+        pass++;
+        log('PASS  ' + desc + (expected ? ' 已正确高亮' : ' 已正确排除'), 'pass');
+      } else {
+        fail++;
+        log('FAIL  ' + desc + (expected ? ' 应该高亮但未高亮' : ' 不应高亮但被高亮') +
+          (root !== document && !hasStyle ? '（shadow root 内缺少注入样式）' : ''), 'fail');
+      }
+    });
+
+    // 检查高亮样式是否通过 class 生效而非内联样式
+    var markedEls = [];
+    collectMarked(document, markedEls);
+    var inlineViolation = 0;
+    markedEls.forEach(function (el) {
+      if (el.style.outline || el.style.boxShadow) inlineViolation++;
+    });
+    if (inlineViolation === 0) {
+      log('PASS  所有高亮均通过 class/样式表实现，未污染内联样式', 'pass');
+      pass++;
+    } else {
+      log('FAIL  有 ' + inlineViolation + ' 个元素被写入了内联 outline/boxShadow', 'fail');
+      fail++;
+    }
+
+    log('—— 高亮自检完成：' + pass + ' 通过，' + fail + ' 失败（共标记 ' + markedEls.length + ' 个元素）——',
+      fail === 0 ? 'pass' : 'fail');
+  };
+
+  // 统计 document + open shadow roots 中所有带标记的元素数
+  function countMarkedAll() {
+    var acc = [];
+    collectMarked(document, acc);
+    return acc.length;
+  }
+
+  // 核对 data-expect 预期，返回不符元素描述列表
+  function verifyExpectationDetails() {
+    var expectEls = [];
+    collectExpectEls(document, expectEls);
+    var mismatches = [];
+    expectEls.forEach(function (el) {
+      var viewAttr = el.getAttribute('data-view');
+      if (viewAttr) {
+        var view = document.getElementById('view-' + viewAttr);
+        if (view && !view.classList.contains('active')) return;
+      }
+      var expected = el.getAttribute('data-expect') === '1';
+      var marked = el.hasAttribute(MARK) || el.classList.contains(MARK_CLASS);
+      if (expected !== marked) {
+        var rootName = el.getRootNode() === document ? 'doc' : 'shadow';
+        mismatches.push(
+          '[' + rootName + '] ' + el.tagName.toLowerCase() +
+          (el.type ? '[' + el.type + ']' : '') +
+          (el.getAttribute('contenteditable') !== null ? '[ce]' : '') +
+          (el.getAttribute('role') ? '[role=' + el.getAttribute('role') + ']' : '') +
+          ' expected=' + expected + ' marked=' + marked
+        );
+      }
+    });
+    return mismatches;
+  }
+
+  // 自动化 harness：?harness=1 时加载构建产物 content.js，模拟扩展消息通道，跑完所有场景
+  window.runHarness = async function () {
+    var results = [];
+    function check(name, cond) { results.push({ name: name, pass: !!cond }); }
+    function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+    var banner = document.createElement('div');
+    banner.id = 'harness-banner';
+    banner.style.cssText = 'position:sticky;top:0;z-index:9999;padding:10px 16px;font:14px/1.6 monospace;border-radius:8px;margin-bottom:12px';
+    document.body.insertBefore(banner, document.body.firstChild);
+    function renderBanner() {
+      var failed = results.filter(function (r) { return !r.pass; });
+      banner.style.background = failed.length ? '#fdecea' : '#e6f4ea';
+      banner.style.color = failed.length ? '#b3261e' : '#137333';
+      banner.innerHTML = (failed.length ? '❌ ' : '✅ ') +
+        (failed.length ? failed.length + ' 项失败 / ' : '全部通过 ') +
+        results.length + ' 项检查' +
+        (failed.length ? '<br>' + failed.map(function (f) { return '✗ ' + f.name; }).join('<br>') : '');
+    }
+
+    try {
+      var res = await fetch('/dist/scripts/content.js');
+      var code = await res.text();
+      var listener = null;
+      window.chrome = {
+        runtime: {
+          onMessage: { addListener: function (l) { listener = l; } },
+          lastError: null
+        }
+      };
+      (0, eval)(code); // 间接 eval，模拟扩展注入
+      var send = function (msg) {
+        return new Promise(function (resolve) { listener(msg, {}, function (resp) { resolve(resp); }); });
+      };
+
+      // 1. 开启高亮
+      var resp = await send({ action: 'highlight' });
+      check('highlight 返回成功', resp.success === true);
+      // 本页可见且应高亮的元素共 20 个（含 open shadow root 内 1 个）
+      check('识别到全部 20 个可见输入框（实际=' + resp.count + '）', resp.count === 20);
+      check('采集信息不含输入值/密码', JSON.stringify(resp.elements || []).indexOf('secret123') === -1);
+
+      // 2. 期望矩阵核对
+      var mismatches = verifyExpectationDetails();
+      check('高亮/排除预期全部正确（不符：' + mismatches.join('；') + '）', mismatches.length === 0);
+
+      // 3. 动态新增输入框 → MutationObserver 自动高亮
+      addDynamicInput();
+      await wait(900);
+      var dyn = document.querySelector('#dynamic-zone input');
+      check('动态新增输入框自动高亮', !!dyn && dyn.hasAttribute(MARK));
+
+      // 4. 动态禁用 → 自动取消；恢复 → 自动高亮
+      toggleDynamicDisabled();
+      await wait(450);
+      check('动态禁用后自动取消高亮', !document.getElementById('toggle-input').hasAttribute(MARK));
+      toggleDynamicDisabled();
+      await wait(450);
+      check('恢复启用后自动重新高亮', document.getElementById('toggle-input').hasAttribute(MARK));
+
+      // 5. SPA 视图切换
+      switchView('profile');
+      await wait(450);
+      var homeInput = document.querySelector('[data-view="home"]');
+      var profileInputs = document.querySelectorAll('[data-view="profile"]');
+      check('SPA 切换后旧视图隐藏输入取消高亮', !!homeInput && !homeInput.hasAttribute(MARK));
+      check('SPA 新视图输入自动高亮',
+        profileInputs.length === 2 &&
+        Array.prototype.every.call(profileInputs, function (i) { return i.hasAttribute(MARK); }));
+
+      // 6. open Shadow DOM
+      var openHost = document.getElementById('shadow-host-open');
+      var shadowInput = openHost.shadowRoot.querySelector('input[type="text"]');
+      check('open Shadow DOM 内输入框高亮', !!shadowInput && shadowInput.hasAttribute(MARK));
+      check('shadow root 内注入了样式表',
+        !!openHost.shadowRoot.querySelector('style[data-input-highlighter-style]'));
+
+      // 7. 重复开启幂等
+      var before = countMarkedAll();
+      await send({ action: 'highlight' });
+      await wait(150);
+      check('重复开启不产生重复标记（' + before + '→' + countMarkedAll() + '）', countMarkedAll() === before);
+
+      // 8. getStatus
+      var st = await send({ action: 'getStatus' });
+      check('getStatus 返回高亮中', st.isHighlighted === true && st.count > 0);
+
+      // 9. 高亮期间页面原有内联样式不受影响
+      var ps = document.getElementById('style-preserve');
+      check('高亮期间页面原有内联边框未被改写', ps.style.border.indexOf('dashed green') !== -1);
+
+      // 10. 清除
+      var clearResp = await send({ action: 'clear' });
+      check('clear 返回成功', clearResp.success === true);
+      check('清除后无残留标记（含 shadow DOM）', countMarkedAll() === 0);
+      check('清除后注入样式表全部移除',
+        document.querySelectorAll('style[data-input-highlighter-style]').length === 0);
+      check('清除后页面原有 class 保留', ps.classList.contains('page-own-style'));
+      check('清除后页面原有内联样式完好',
+        ps.style.border.indexOf('dashed green') !== -1 &&
+        ps.style.boxShadow.indexOf('rgba(0, 128, 0') !== -1);
+      check('清除后无残留扩展 class',
+        document.querySelectorAll('.input-highlighter-marked').length === 0);
+
+      // 11. 二次开关循环
+      await send({ action: 'highlight' });
+      await wait(350);
+      var c2 = await send({ action: 'clear' });
+      check('二次 highlight/clear 循环正常', c2.success === true && countMarkedAll() === 0);
+
+      // 12. 未知消息不崩溃
+      var bad = await send({ action: 'unknown' });
+      check('未知消息安全返回失败', bad && bad.success === false);
+
+      // 切回首页视图，恢复页面初始状态
+      switchView('home');
+    } catch (e) {
+      results.push({ name: 'harness 执行异常: ' + (e && e.message), pass: false });
+    }
+    renderBanner();
+  };
+
+  if (new URLSearchParams(location.search).has('harness')) {
+    if (document.readyState === 'complete') {
+      window.runHarness();
+    } else {
+      window.addEventListener('load', function () { window.runHarness(); });
+    }
+  }
+
+  window.runClearCheck = function () {
+    clearLog();
+    var fail = 0;
+
+    var markedEls = [];
+    collectMarked(document, markedEls);
+    if (markedEls.length === 0) {
+      log('PASS  清除后页面中无任何残留标记', 'pass');
+    } else {
+      fail++;
+      log('FAIL  清除后仍有 ' + markedEls.length + ' 个元素残留标记', 'fail');
+    }
+
+    // 注入的样式表应被移除
+    var leftoverStyles = document.querySelectorAll('style[data-input-highlighter-style]').length;
+    if (leftoverStyles === 0) {
+      log('PASS  注入的样式表已全部移除', 'pass');
+    } else {
+      fail++;
+      log('FAIL  残留 ' + leftoverStyles + ' 个注入样式表', 'fail');
+    }
+
+    // 页面原有 class / 内联样式必须完好
+    var preserve = document.getElementById('style-preserve');
+    if (preserve.classList.contains('page-own-style') &&
+        preserve.style.border.indexOf('dashed green') !== -1 &&
+        preserve.style.boxShadow.indexOf('rgba(0, 128, 0') !== -1) {
+      log('PASS  页面原有 class 与内联样式完好无损', 'pass');
+    } else {
+      fail++;
+      log('FAIL  页面原有样式被破坏：class=' + preserve.className +
+        ' border=' + preserve.style.border + ' boxShadow=' + preserve.style.boxShadow, 'fail');
+    }
+
+    // 元素上不应残留扩展 class
+    var classLeftover = [];
+    document.querySelectorAll('.' + MARK_CLASS).forEach(function (el) { classLeftover.push(el); });
+    if (classLeftover.length === 0) {
+      log('PASS  无残留的扩展 class', 'pass');
+    } else {
+      fail++;
+      log('FAIL  有 ' + classLeftover.length + ' 个元素残留扩展 class', 'fail');
+    }
+
+    log('—— 清除自检完成：' + (fail === 0 ? '全部通过' : fail + ' 项失败') + ' ——',
+      fail === 0 ? 'pass' : 'fail');
+  };
+})();
+</script>
+</body>
+</html>
