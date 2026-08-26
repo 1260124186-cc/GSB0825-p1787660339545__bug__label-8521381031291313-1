@@ -47,6 +47,12 @@ tmp/
 temp/
 .cache/
 
+# 真实扩展联调自动下载的 Chrome for Testing 浏览器缓存
+.puppeteer-cache/
+
+# 真实扩展联调生成的报告和截图
+e2e-results/
+
 # 扩展打包文件
 *.crx
 *.pem
